@@ -125,7 +125,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(8))
         }
-        controls.addView(control("Ⅱ", 58) { skipPrevious() }, weightParams(1f, 58, 4))
+        controls.addView(control("|◀", 58) { skipPrevious() }, weightParams(1f, 58, 4))
         playButton = control("ВОСПРОИЗВЕСТИ", 58) { togglePlayback() }.apply {
             textSize = 12f
             setTextColor(Color.BLACK)
