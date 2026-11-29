@@ -21,7 +21,7 @@
         </activity>
 
         <service
-            android:name=".PlaybackService"
+            android:name="com.mono.music.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
