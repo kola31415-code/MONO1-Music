@@ -298,7 +298,8 @@ class MainActivity : Activity() {
     private fun updateNowPlaying() {
         val file = tracks.getOrNull(currentIndex)
         trackTitle.text = file?.let { displayName(it) } ?: "Музыка не выбрана"
-        library.childrenSequence().forEachIndexed { index, view ->
+        for (index in 0 until library.childCount) {
+            val view = library.getChildAt(index)
             if (view is Button && index < tracks.size) {
                 view.setTextColor(if (index == currentIndex) Color.WHITE else Color.LTGRAY)
                 view.setBackgroundColor(
