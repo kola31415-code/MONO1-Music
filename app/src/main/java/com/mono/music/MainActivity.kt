@@ -4,15 +4,18 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -21,31 +24,40 @@ import java.io.File
 import java.util.concurrent.Executor
 
 class MainActivity : Activity() {
+    companion object {
+        private const val PICK_AUDIO = 1001
+        private const val MAX_TRACK_BYTES = 300L * 1024L * 1024L
+        private const val BG = 0xFF090909.toInt()
+        private const val PANEL = 0xFF171717.toInt()
+        private const val ACTIVE = 0xFF292929.toInt()
+        private const val WHITE = 0xFFF5F5F5.toInt()
+        private const val MUTED = 0xFF999999.toInt()
+    }
+
     private var player: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private lateinit var trackTitle: TextView
     private lateinit var status: TextView
-    private lateinit var playButton: Button
+    private lateinit var playButton: TextView
     private lateinit var library: LinearLayout
-    private lateinit var shuffleButton: Button
-    private lateinit var repeatButton: Button
+    private lateinit var countLabel: TextView
+    private lateinit var shuffleButton: TextView
+    private lateinit var repeatButton: TextView
     private var tracks: List<File> = emptyList()
     private var currentIndex = -1
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
 
-    private val pickAudioRequest = 1001
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
         window.decorView.systemUiVisibility = 0
-
         buildInterface()
         refreshLibrary()
-        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
+
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(this, token).buildAsync()
         controllerFuture?.addListener({
             try {
                 val controller = controllerFuture?.get() ?: return@addListener
@@ -55,141 +67,165 @@ class MainActivity : Activity() {
                         currentIndex = controller.currentMediaItemIndex
                         updateNowPlaying()
                     }
-
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        updatePlayButton()
-                    }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) = updatePlayButton()
                 })
                 controller.shuffleModeEnabled = shuffleEnabled
                 controller.repeatMode = repeatMode
+                status.text = if (tracks.isEmpty()) "Добавьте музыку с устройства" else "Плеер готов"
                 updatePlayButton()
-            } catch (e: Exception) {
-                status.text = "Не удалось подключить аудиоплеер"
+            } catch (_: Exception) {
+                status.text = "Не удалось запустить плеер"
             }
         }, Executor { command -> runOnUiThread(command) })
     }
 
     private fun buildInterface() {
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24, 32, 24, 28)
-            setBackgroundColor(Color.rgb(10, 10, 10))
+            setPadding(dp(20), dp(22), dp(20), dp(30))
+            setBackgroundColor(BG)
         }
-
-        val logo = TextView(this).apply {
-            text = "M O N O"
-            textSize = 25f
-            letterSpacing = 0.22f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(logo, LinearLayout.LayoutParams(-1, 48))
-
-        val subtitle = TextView(this).apply {
-            text = "M U S I C"
-            textSize = 10f
-            letterSpacing = 0.35f
-            setTextColor(Color.LTGRAY)
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("M O N O", 23f, WHITE, true))
+        brand.addView(label("PERSONAL AUDIO PLAYER", 9f, MUTED, false))
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(label("OFFLINE", 9f, WHITE, true).apply {
             gravity = Gravity.CENTER
+            background = rounded(ACTIVE, 30)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+        })
+        content.addView(header, LinearLayout.LayoutParams(-1, dp(54)))
+
+        content.addView(label("ТВОЯ МУЗЫКА", 11f, MUTED, true).apply {
+            letterSpacing = 0.18f
+            setPadding(0, dp(26), 0, dp(12))
+        })
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+            background = rounded(PANEL, 22)
         }
-        root.addView(subtitle, LinearLayout.LayoutParams(-1, 32))
-
-        val spacer = View(this)
-        root.addView(spacer, LinearLayout.LayoutParams(1, 36))
-
-        trackTitle = TextView(this).apply {
-            text = "Музыка не выбрана"
-            textSize = 19f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+        card.addView(label("СЕЙЧАС ИГРАЕТ", 10f, MUTED, true))
+        trackTitle = label("Музыка не выбрана", 21f, WHITE, true).apply {
             maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(14), 0, dp(6))
         }
-        root.addView(trackTitle, LinearLayout.LayoutParams(-1, 58))
-
-        status = TextView(this).apply {
-            text = "Добавьте аудиофайлы из памяти телефона"
-            textSize = 12f
-            setTextColor(Color.GRAY)
-            gravity = Gravity.CENTER
-        }
-        root.addView(status, LinearLayout.LayoutParams(-1, 38))
+        card.addView(trackTitle)
+        status = label("Добавьте аудиофайлы с устройства", 12f, MUTED, false)
+        card.addView(status)
+        content.addView(card)
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(8))
         }
-        controls.addView(makeButton("◀|") { skipPrevious() }, controlParams())
-        playButton = makeButton("ВОСПРОИЗВЕСТИ") { togglePlayback() }
-        controls.addView(playButton, LinearLayout.LayoutParams(0, 54, 2f).apply {
-            setMargins(8, 8, 8, 8)
-        })
-        controls.addView(makeButton("|▶") { skipNext() }, controlParams())
-        root.addView(controls, LinearLayout.LayoutParams(-1, 70))
+        controls.addView(control("Ⅱ", 58) { skipPrevious() }, weightParams(1f, 58, 4))
+        playButton = control("ВОСПРОИЗВЕСТИ", 58) { togglePlayback() }.apply {
+            textSize = 12f
+            setTextColor(Color.BLACK)
+            background = rounded(WHITE, 18)
+        }
+        controls.addView(playButton, weightParams(2f, 58, 4))
+        controls.addView(control("▶|", 58) { skipNext() }, weightParams(1f, 58, 4))
+        content.addView(controls)
 
         val modes = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        shuffleButton = makeButton("ПЕРЕМЕШАТЬ: ВЫКЛ") { toggleShuffle() }
-        repeatButton = makeButton("ПОВТОР: ВЫКЛ") { cycleRepeat() }
-        modes.addView(shuffleButton, LinearLayout.LayoutParams(0, 46, 1f).apply {
-            setMargins(4, 4, 4, 4)
-        })
-        modes.addView(repeatButton, LinearLayout.LayoutParams(0, 46, 1f).apply {
-            setMargins(4, 4, 4, 4)
-        })
-        root.addView(modes, LinearLayout.LayoutParams(-1, 56))
+        shuffleButton = modeControl("ПЕРЕМЕШАТЬ · ВЫКЛ") { toggleShuffle() }
+        repeatButton = modeControl("ПОВТОР · ВЫКЛ") { cycleRepeat() }
+        modes.addView(shuffleButton, weightParams(1f, 46, 4))
+        modes.addView(repeatButton, weightParams(1f, 46, 4))
+        content.addView(modes, LinearLayout.LayoutParams(-1, dp(52)))
 
-        val addButton = makeButton("＋  ДОБАВИТЬ МУЗЫКУ") { openAudioPicker() }
-        root.addView(addButton, LinearLayout.LayoutParams(-1, 54).apply {
-            setMargins(0, 12, 0, 20)
-        })
-
-        val libraryHeading = TextView(this).apply {
-            text = "МЕДИАТЕКА"
+        val addButton = control("＋    ДОБАВИТЬ МУЗЫКУ", 56) { openAudioPicker() }.apply {
             textSize = 12f
-            letterSpacing = 0.18f
-            setTextColor(Color.LTGRAY)
+            setTextColor(Color.BLACK)
+            background = rounded(WHITE, 16)
+        }
+        content.addView(addButton, LinearLayout.LayoutParams(-1, dp(56)).apply {
+            topMargin = dp(14)
+        })
+
+        val section = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(28), 0, dp(12))
         }
-        root.addView(libraryHeading, LinearLayout.LayoutParams(-1, 38))
-
-        library = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        root.addView(library, LinearLayout.LayoutParams(-1, -2))
-
-        val note = TextView(this).apply {
-            text = "Музыка хранится локально на устройстве."
-            textSize = 11f
-            setTextColor(Color.GRAY)
+        section.addView(label("МЕДИАТЕКА", 11f, WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+        countLabel = label("0 ТРЕКОВ", 10f, MUTED, true)
+        section.addView(countLabel)
+        content.addView(section)
+        library = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(library)
+        content.addView(label("МУЗЫКА ХРАНИТСЯ ЛОКАЛЬНО НА УСТРОЙСТВЕ", 9f, MUTED, false).apply {
             gravity = Gravity.CENTER
-        }
-        root.addView(note, LinearLayout.LayoutParams(-1, 48))
+            setPadding(0, dp(24), 0, 0)
+        })
 
-        val scroll = ScrollView(this).apply {
+        setContentView(ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(Color.rgb(10, 10, 10))
-            addView(root)
-        }
-        setContentView(scroll)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setBackgroundColor(BG)
+            addView(content)
+        })
         updateModeButtons()
     }
 
-    private fun makeButton(label: String, action: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(38, 38, 38))
+    private fun label(value: String, size: Float, color: Int, bold: Boolean) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun weightParams(weight: Float, height: Int, margin: Int) =
+        LinearLayout.LayoutParams(0, dp(height), weight).apply {
+            setMargins(dp(margin), 0, dp(margin), 0)
+        }
+
+    private fun control(value: String, height: Int, action: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(WHITE)
+            background = rounded(ACTIVE, 18)
+            isClickable = true
+            isFocusable = true
+            minHeight = dp(height)
             setOnClickListener { action() }
         }
 
-    private fun controlParams() = LinearLayout.LayoutParams(0, 54, 1f).apply {
-        setMargins(4, 8, 4, 8)
-    }
+    private fun modeControl(value: String, action: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(WHITE)
+            background = rounded(PANEL, 14)
+            isClickable = true
+            isFocusable = true
+            minHeight = dp(46)
+            setOnClickListener { action() }
+        }
 
     private fun openAudioPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -197,60 +233,72 @@ class MainActivity : Activity() {
             type = "audio/*"
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
-        startActivityForResult(intent, pickAudioRequest)
+        startActivityForResult(intent, PICK_AUDIO)
     }
 
     @Deprecated("Handled for compatibility with the system document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickAudioRequest || resultCode != Activity.RESULT_OK || data == null) return
+        if (requestCode != PICK_AUDIO || resultCode != Activity.RESULT_OK || data == null) return
+        val selected = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri)
+        } ?: data.data?.let { selected.add(it) }
 
-        try {
-            val selected = mutableListOf<Uri>()
-            data.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri)
-            } ?: data.data?.let { selected.add(it) }
-
-            var imported = 0
-            selected.distinct().forEach { uri ->
-                if (importTrack(uri)) imported++
-            }
-            refreshLibrary()
-            if (tracks.isNotEmpty()) playTrack(0)
-            status.text = if (imported > 0) {
-                "Добавлено файлов: $imported"
-            } else {
-                "Не удалось добавить выбранные файлы"
-            }
-        } catch (e: Exception) {
-            status.text = "Не удалось добавить музыку"
+        var imported = 0
+        var rejected = 0
+        selected.distinctBy { it.toString() }.forEach {
+            if (importTrack(it)) imported++ else rejected++
+        }
+        refreshLibrary()
+        if (imported > 0 && tracks.isNotEmpty()) playTrack(0)
+        status.text = when {
+            imported > 0 && rejected == 0 -> "Добавлено файлов: $imported"
+            imported > 0 -> "Добавлено: $imported · пропущено: $rejected"
+            else -> "Не удалось добавить выбранные файлы"
         }
     }
 
     private fun importTrack(uri: Uri): Boolean {
+        var output: File? = null
         return try {
-            val name = queryDisplayName(uri) ?: "track_${System.currentTimeMillis()}.audio"
-            val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100)
-            val destination = File(filesDir, "music").apply { mkdirs() }
-            val output = File(destination, "${System.currentTimeMillis()}_$safeName")
+            val mime = contentResolver.getType(uri)
+            if (mime != null && !mime.startsWith("audio/")) return false
+            val name = queryDisplayName(uri) ?: return false
+            val safeName = name.replace(Regex("[^A-Za-z0-9А-Яа-яЁё._ -]"), "_")
+                .trim().take(100).ifBlank { "audio_file" }
+            val folder = File(filesDir, "music")
+            if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("storage")
+            var candidate = File(folder, "${System.currentTimeMillis()}_$safeName")
+            var suffix = 1
+            while (candidate.exists()) {
+                candidate = File(folder, "${System.currentTimeMillis()}_${suffix++}_$safeName")
+            }
+            output = candidate
+
             contentResolver.openInputStream(uri)?.use { input ->
-                output.outputStream().use { out -> input.copyTo(out) }
-            } ?: throw IllegalStateException("Не удалось открыть файл")
-            output.length() > 0L
-        } catch (e: Exception) {
+                candidate.outputStream().buffered().use { out ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_TRACK_BYTES) throw IllegalArgumentException("too_large")
+                        out.write(buffer, 0, read)
+                    }
+                }
+            } ?: throw IllegalStateException("unreadable")
+            candidate.length() > 0L
+        } catch (_: Exception) {
+            output?.delete()
             false
         }
     }
 
     private fun queryDisplayName(uri: Uri): String? {
-        contentResolver.query(
-            uri,
-            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getString(0)
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) return it.getString(0)
         }
         return null
     }
@@ -258,94 +306,103 @@ class MainActivity : Activity() {
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
         tracks = folder.listFiles()
-            ?.filter { it.isFile && it.length() > 0L }
+            ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
-
         library.removeAllViews()
+        countLabel.text = "${tracks.size} ТРЕКОВ"
+
         if (tracks.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = "Здесь пока пусто. Добавьте свои MP3 или другие аудиофайлы."
-                textSize = 13f
-                setTextColor(Color.GRAY)
-                setPadding(4, 14, 4, 14)
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(26), dp(16), dp(26))
+                background = rounded(PANEL, 18)
+                addView(label("ПОКА ПУСТО", 12f, WHITE, true).apply { gravity = Gravity.CENTER })
+                addView(label("Добавь музыку с устройства — она останется офлайн.", 11f, MUTED, false).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, 0)
+                })
             }
             library.addView(empty)
             trackTitle.text = "Музыка не выбрана"
             currentIndex = -1
+            updatePlayButton()
             return
         }
 
         tracks.forEachIndexed { index, file ->
-            val item = makeButton("${index + 1}. ${displayName(file)}") {
-                playTrack(index)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = rounded(if (index == currentIndex) ACTIVE else PANEL, 16)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { playTrack(index) }
             }
-            item.gravity = Gravity.CENTER_VERTICAL
-            item.textSize = 13f
-            item.setPadding(16, 0, 12, 0)
-            library.addView(item, LinearLayout.LayoutParams(-1, 52).apply {
-                setMargins(0, 3, 0, 3)
+            row.addView(label(String.format("%02d", index + 1), 11f, MUTED, true),
+                LinearLayout.LayoutParams(dp(32), -2))
+            val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            titleColumn.addView(label(displayName(file), 12f, WHITE, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            titleColumn.addView(label("ЛОКАЛЬНЫЙ ФАЙЛ", 8f, MUTED, false).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+            row.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(label(if (index == currentIndex) "●" else "›", 16f, WHITE, true))
+            library.addView(row, LinearLayout.LayoutParams(-1, dp(66)).apply {
+                bottomMargin = dp(7)
             })
         }
-
-        val latest = tracks.firstOrNull()
-        if (latest != null && currentIndex == -1) {
-            trackTitle.text = "Выберите трек"
-        }
-        status.text = "Треков в медиатеке: ${tracks.size}"
+        updateNowPlaying()
     }
 
-    private fun displayName(file: File): String =
-        file.name.substringAfter('_', file.name)
+    private fun displayName(file: File) = file.name.substringAfter('_', file.name)
 
     private fun playTrack(index: Int) {
         if (index !in tracks.indices) return
+        val active = player
+        if (active == null) {
+            status.text = "Плеер ещё запускается"
+            return
+        }
         currentIndex = index
         val items = tracks.map { file ->
-            MediaItem.Builder()
-                .setUri(Uri.fromFile(file))
-                .setMediaMetadata(
-                    androidx.media3.common.MediaMetadata.Builder()
-                        .setTitle(displayName(file))
-                        .build()
-                )
+            MediaItem.Builder().setUri(Uri.fromFile(file))
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName(file)).build())
                 .build()
         }
-        player?.setMediaItems(items, index, 0L)
-        player?.prepare()
-        player?.play()
+        active.setMediaItems(items, index, 0L)
+        active.prepare()
+        active.play()
         updateNowPlaying()
         updatePlayButton()
     }
 
     private fun updateNowPlaying() {
-        val file = tracks.getOrNull(currentIndex)
-        trackTitle.text = file?.let { displayName(it) } ?: "Музыка не выбрана"
-        for (index in 0 until library.childCount) {
-            val view = library.getChildAt(index)
-            if (view is Button && index < tracks.size) {
-                view.setTextColor(if (index == currentIndex) Color.WHITE else Color.LTGRAY)
-                view.setBackgroundColor(
-                    if (index == currentIndex) Color.rgb(65, 65, 65) else Color.rgb(38, 38, 38)
-                )
+        trackTitle.text = tracks.getOrNull(currentIndex)?.let { displayName(it) } ?: "Музыка не выбрана"
+        if (::library.isInitialized) {
+            for (index in 0 until library.childCount) {
+                library.getChildAt(index).background =
+                    rounded(if (index == currentIndex) ACTIVE else PANEL, 16)
             }
         }
     }
 
     private fun togglePlayback() {
-        val activePlayer = player ?: return
-        if (tracks.isEmpty()) {
-            status.text = "Сначала добавьте аудиофайл"
+        val active = player
+        if (active == null) {
+            status.text = "Плеер ещё запускается"
             return
         }
-        if (activePlayer.isPlaying) {
-            activePlayer.pause()
-        } else {
-            if (activePlayer.mediaItemCount == 0) {
-                playTrack(if (currentIndex >= 0) currentIndex else 0)
-            } else {
-                activePlayer.play()
-            }
+        when {
+            tracks.isEmpty() -> status.text = "Сначала добавьте музыку"
+            active.isPlaying -> active.pause()
+            active.mediaItemCount == 0 -> playTrack(if (currentIndex >= 0) currentIndex else 0)
+            else -> active.play()
         }
         updatePlayButton()
     }
@@ -357,23 +414,18 @@ class MainActivity : Activity() {
     }
 
     private fun skipPrevious() {
-        val activePlayer = player ?: return
-        if (activePlayer.mediaItemCount == 0) {
+        val active = player ?: return
+        if (active.mediaItemCount == 0) {
             if (tracks.isNotEmpty()) playTrack(0)
-        } else if (activePlayer.currentPosition > 3000L) {
-            activePlayer.seekTo(0L)
-        } else {
-            activePlayer.seekToPreviousMediaItem()
-        }
+        } else if (active.currentPosition > 3000L) active.seekTo(0L)
+        else active.seekToPreviousMediaItem()
     }
 
     private fun skipNext() {
-        val activePlayer = player ?: return
-        if (activePlayer.mediaItemCount == 0) {
+        val active = player ?: return
+        if (active.mediaItemCount == 0) {
             if (tracks.isNotEmpty()) playTrack(0)
-        } else {
-            activePlayer.seekToNextMediaItem()
-        }
+        } else active.seekToNextMediaItem()
     }
 
     private fun toggleShuffle() {
@@ -394,11 +446,11 @@ class MainActivity : Activity() {
 
     private fun updateModeButtons() {
         if (!::shuffleButton.isInitialized) return
-        shuffleButton.text = if (shuffleEnabled) "ПЕРЕМЕШАТЬ: ВКЛ" else "ПЕРЕМЕШАТЬ: ВЫКЛ"
+        shuffleButton.text = if (shuffleEnabled) "ПЕРЕМЕШАТЬ · ВКЛ" else "ПЕРЕМЕШАТЬ · ВЫКЛ"
         repeatButton.text = when (repeatMode) {
-            Player.REPEAT_MODE_ALL -> "ПОВТОР: ВСЁ"
-            Player.REPEAT_MODE_ONE -> "ПОВТОР: ТРЕК"
-            else -> "ПОВТОР: ВЫКЛ"
+            Player.REPEAT_MODE_ALL -> "ПОВТОР · ВСЁ"
+            Player.REPEAT_MODE_ONE -> "ПОВТОР · ТРЕК"
+            else -> "ПОВТОР · ВЫКЛ"
         }
     }
 
