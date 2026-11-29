@@ -289,7 +289,9 @@ class MainActivity : Activity() {
                     }
                 }
             } ?: throw IllegalStateException("unreadable")
-            candidate.length() > 0L
+            val copiedSuccessfully = candidate.length() > 0L
+            if (!copiedSuccessfully) candidate.delete()
+            copiedSuccessfully
         } catch (_: Exception) {
             output?.delete()
             false
