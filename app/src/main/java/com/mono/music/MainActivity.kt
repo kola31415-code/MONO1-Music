@@ -10,8 +10,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
+import android.app.Activity
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
@@ -19,16 +18,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
     private var player: ExoPlayer? = null
     private lateinit var trackTitle: TextView
     private lateinit var status: TextView
     private lateinit var playButton: Button
     private var currentTrack: File? = null
 
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) importTrack(uri)
-    }
+    private val pickAudioRequest = 1001
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,7 +87,7 @@ class MainActivity : ComponentActivity() {
         root.addView(playButton, buttonParams())
 
         val addButton = makeButton("＋  ДОБАВИТЬ МУЗЫКУ") {
-            picker.launch(arrayOf("audio/*"))
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {\n                addCategory(Intent.CATEGORY_OPENABLE)\n                type = "audio/*"\n            }\n            startActivityForResult(intent, pickAudioRequest)
         }
         root.addView(addButton, buttonParams())
 
@@ -122,6 +119,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(-1, 54)
+
+    @Deprecated("Handled for compatibility with the system document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickAudioRequest && resultCode == Activity.RESULT_OK) {
+            data?.data?.let { importTrack(it) }
+        }
+    }
 
     private fun importTrack(uri: Uri) {
         try {
