@@ -1,6 +1,7 @@
 package com.mono.music
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -13,11 +14,15 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
+import java.util.concurrent.Executor
 
 class MainActivity : Activity() {
-    private var player: ExoPlayer? = null
+    private var player: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private lateinit var trackTitle: TextView
     private lateinit var status: TextView
     private lateinit var playButton: Button
@@ -37,20 +42,31 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
         window.decorView.systemUiVisibility = 0
 
-        player = ExoPlayer.Builder(this).build().also { audioPlayer ->
-            audioPlayer.addListener(object : Player.Listener {
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    currentIndex = audioPlayer.currentMediaItemIndex
-                    updateNowPlaying()
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    updatePlayButton()
-                }
-            })
-        }
         buildInterface()
         refreshLibrary()
+        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
+        controllerFuture?.addListener({
+            try {
+                val controller = controllerFuture?.get() ?: return@addListener
+                player = controller
+                controller.addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        currentIndex = controller.currentMediaItemIndex
+                        updateNowPlaying()
+                    }
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        updatePlayButton()
+                    }
+                })
+                controller.shuffleModeEnabled = shuffleEnabled
+                controller.repeatMode = repeatMode
+                updatePlayButton()
+            } catch (e: Exception) {
+                status.text = "Не удалось подключить аудиоплеер"
+            }
+        }, Executor { command -> runOnUiThread(command) })
     }
 
     private fun buildInterface() {
@@ -286,7 +302,14 @@ class MainActivity : Activity() {
         if (index !in tracks.indices) return
         currentIndex = index
         val items = tracks.map { file ->
-            MediaItem.fromUri(Uri.fromFile(file))
+            MediaItem.Builder()
+                .setUri(Uri.fromFile(file))
+                .setMediaMetadata(
+                    androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(displayName(file))
+                        .build()
+                )
+                .build()
         }
         player?.setMediaItems(items, index, 0L)
         player?.prepare()
@@ -380,7 +403,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        player?.release()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         player = null
         super.onDestroy()
     }
