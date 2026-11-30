@@ -1,6 +1,9 @@
 package com.mono.music
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -11,6 +14,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,6 +30,7 @@ import java.util.concurrent.Executor
 class MainActivity : Activity() {
     companion object {
         private const val PICK_AUDIO = 1001
+        private const val PICK_COVER = 1002
         private const val MAX_TRACK_BYTES = 300L * 1024L * 1024L
         private const val BG = 0xFF090909.toInt()
         private const val PANEL = 0xFF171717.toInt()
@@ -47,6 +52,14 @@ class MainActivity : Activity() {
     private var currentIndex = -1
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
+    private val metadataCache = mutableMapOf<String, Mp3Metadata>()
+    private var editDialog: AlertDialog? = null
+    private var editTitleField: EditText? = null
+    private var editArtistField: EditText? = null
+    private var editLyricsField: EditText? = null
+    private var editCoverLabel: TextView? = null
+    private var editTarget: File? = null
+    private var pendingCoverUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -239,6 +252,11 @@ class MainActivity : Activity() {
     @Deprecated("Handled for compatibility with the system document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_COVER && resultCode == Activity.RESULT_OK && data?.data != null) {
+            pendingCoverUri = data.data
+            editCoverLabel?.text = "ОБЛОЖКА ВЫБРАНА"
+            return
+        }
         if (requestCode != PICK_AUDIO || resultCode != Activity.RESULT_OK || data == null) return
         val selected = mutableListOf<Uri>()
         data.clipData?.let { clip ->
@@ -309,6 +327,18 @@ class MainActivity : Activity() {
             ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
+        renderLibrary()
+        Thread {
+            tracks.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
+                if (!metadataCache.containsKey(file.absolutePath)) {
+                    metadataCache[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+                }
+            }
+            runOnUiThread { if (!isFinishing) renderLibrary() }
+        }.start()
+    }
+
+    private fun renderLibrary() {
         library.removeAllViews()
         countLabel.text = "${tracks.size} ТРЕКОВ"
 
@@ -352,7 +382,14 @@ class MainActivity : Activity() {
                 setPadding(0, dp(4), 0, 0)
             })
             row.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(label(if (index == currentIndex) "●" else "›", 16f, WHITE, true))
+            val editButton = control("✎", 42) { showEditDialog(file) }.apply {
+                textSize = 15f
+                background = rounded(ACTIVE, 12)
+            }
+            row.addView(editButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply { leftMargin = dp(8) })
+            row.addView(label(if (index == currentIndex) "●" else "›", 16f, WHITE, true).apply {
+                setPadding(dp(8), 0, 0, 0)
+            })
             library.addView(row, LinearLayout.LayoutParams(-1, dp(66)).apply {
                 bottomMargin = dp(7)
             })
@@ -360,7 +397,158 @@ class MainActivity : Activity() {
         updateNowPlaying()
     }
 
-    private fun displayName(file: File) = file.name.substringAfter('_', file.name)
+    private fun displayName(file: File): String {
+        val tagged = metadataCache[file.absolutePath]?.title.orEmpty()
+        return tagged.ifBlank { file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name) }
+    }
+
+    private fun showEditDialog(file: File) {
+        if (!file.extension.equals("mp3", ignoreCase = true)) {
+            status.text = "Редактирование тегов доступно для MP3"
+            return
+        }
+        status.text = "Читаю теги MP3…"
+        Thread {
+            val meta = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                editTarget = file
+                pendingCoverUri = null
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(20), dp(8), dp(20), dp(4))
+                }
+                fun field(hint: String, value: String, multiline: Boolean = false): EditText = EditText(this).apply {
+                    this.hint = hint
+                    setText(value)
+                    setTextColor(WHITE)
+                    setHintTextColor(MUTED)
+                    textSize = 15f
+                    setSingleLine(!multiline)
+                    if (multiline) {
+                        minLines = 4
+                        maxLines = 8
+                        gravity = Gravity.TOP
+                        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    } else {
+                        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    }
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(MUTED)
+                }
+                editTitleField = field("Название", meta.title.ifBlank { file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name) })
+                editArtistField = field("Исполнитель", meta.artist)
+                editLyricsField = field("Текст песни", meta.lyrics, true)
+                form.addView(editTitleField)
+                form.addView(editArtistField)
+                form.addView(editLyricsField)
+                editCoverLabel = label("ОБЛОЖКА НЕ ИЗМЕНЕНА", 10f, MUTED, true).apply { setPadding(0, dp(12), 0, dp(8)) }
+                form.addView(editCoverLabel)
+                form.addView(control("ВЫБРАТЬ ОБЛОЖКУ", 46) {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+                    startActivityForResult(intent, PICK_COVER)
+                })
+                val scroll = ScrollView(this).apply { addView(form) }
+                val dialog = AlertDialog.Builder(this)
+                    .setTitle("РЕДАКТИРОВАНИЕ MP3")
+                    .setView(scroll)
+                    .setNegativeButton("ОТМЕНА", null)
+                    .setPositiveButton("СОХРАНИТЬ", null)
+                    .create()
+                editDialog = dialog
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val title = editTitleField?.text?.toString().orEmpty()
+                        val artist = editArtistField?.text?.toString().orEmpty()
+                        val lyrics = editLyricsField?.text?.toString().orEmpty()
+                        if (title.length > 200 || artist.length > 200 || lyrics.length > 100_000) {
+                            status.text = "Слишком длинные данные"
+                            return@setOnClickListener
+                        }
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                        status.text = "Сохраняю изменения…"
+                        val selectedCover = pendingCoverUri
+                        Thread {
+                            var coverFile: File? = null
+                            try {
+                                if (selectedCover != null) coverFile = prepareCover(selectedCover)
+                                Mp3TagEditor.write(file, title, artist, lyrics, coverFile)
+                                metadataCache[file.absolutePath] = Mp3Metadata(title.trim(), artist.trim(), lyrics)
+                                runOnUiThread {
+                                    if (!isFinishing) {
+                                        status.text = "Теги MP3 успешно обновлены"
+                                        refreshLibrary()
+                                        val index = tracks.indexOfFirst { it.absolutePath == file.absolutePath }
+                                        if (index >= 0 && index == currentIndex) {
+                                            val oldPosition = player?.currentPosition ?: 0L
+                                            val wasPlaying = player?.isPlaying == true
+                                            playTrack(index)
+                                            player?.seekTo(oldPosition)
+                                            if (!wasPlaying) player?.pause()
+                                        }
+                                        dialog.dismiss()
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                runOnUiThread {
+                                    if (!isFinishing) {
+                                        status.text = "Не удалось сохранить теги. Исходный MP3 сохранён."
+                                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                    }
+                                }
+                            } finally {
+                                coverFile?.delete()
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+                status.text = "Можно изменить название, исполнителя, текст и обложку"
+            }
+        }.start()
+    }
+
+    private fun prepareCover(uri: Uri): File {
+        val raw = File(cacheDir, "cover-source-${System.nanoTime()}.img")
+        val output = File(cacheDir, "cover-${System.nanoTime()}.jpg")
+        try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                raw.outputStream().use { out ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= 8L * 1024L * 1024L) { "Обложка слишком большая" }
+                        out.write(buffer, 0, n)
+                    }
+                }
+            } ?: throw IllegalArgumentException("Не удалось прочитать изображение")
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(raw.absolutePath, bounds)
+            require(bounds.outWidth in 1..8000 && bounds.outHeight in 1..8000 &&
+                bounds.outWidth.toLong() * bounds.outHeight.toLong() <= 40_000_000L) { "Недопустимые размеры изображения" }
+            val options = BitmapFactory.Options()
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+            options.inSampleSize = sample
+            val bitmap = BitmapFactory.decodeFile(raw.absolutePath, options)
+                ?: throw IllegalArgumentException("Файл не является корректным изображением")
+            try {
+                output.outputStream().use { stream ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)) throw IllegalStateException("Ошибка обработки обложки")
+                }
+            } finally { bitmap.recycle() }
+            require(output.length() in 1..(5L * 1024L * 1024L)) { "Обложка слишком большая после обработки" }
+            return output
+        } catch (e: Exception) {
+            output.delete()
+            throw e
+        } finally { raw.delete() }
+    }
 
     private fun playTrack(index: Int) {
         if (index !in tracks.indices) return
@@ -371,8 +559,9 @@ class MainActivity : Activity() {
         }
         currentIndex = index
         val items = tracks.map { file ->
+            val meta = metadataCache[file.absolutePath]
             MediaItem.Builder().setUri(Uri.fromFile(file))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName(file)).build())
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName(file)).setArtist(meta?.artist).build())
                 .build()
         }
         active.setMediaItems(items, index, 0L)
