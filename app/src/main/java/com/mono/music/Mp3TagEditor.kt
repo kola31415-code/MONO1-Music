@@ -42,8 +42,8 @@ object Mp3TagEditor {
         TagOptionSingleton.getInstance().setAndroid(true)
         val parent = file.parentFile ?: throw IllegalArgumentException("Недоступна папка файла")
         val suffix = System.nanoTime().toString()
-        val working = File(parent, ".mono-edit-$suffix.tmp")
-        val backup = File(parent, ".mono-backup-$suffix.tmp")
+        val working = File(parent, ".mono-edit-$suffix.mp3")
+        val backup = File(parent, ".mono-backup-$suffix.mp3")
         try {
             file.copyTo(working, overwrite = false)
             val audio = AudioFileIO.read(working)
