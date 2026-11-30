@@ -21,19 +21,25 @@ class PlaybackService : MediaSessionService() {
                 controller: MediaSession.ControllerInfo
             ) = Futures.immediateFuture(
                 MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                    // Third-party/platform controllers (including watch controls) are
-                    // untrusted by default and otherwise receive read-only access.
-                    // Expose only the standard playback and metadata commands they need.
                     .setAvailablePlayerCommands(
-                        Player.Commands.Builder()
-                            .add(Player.COMMAND_PLAY_PAUSE)
-                            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                            .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
-                            .add(Player.COMMAND_GET_TIMELINE)
-                            .add(Player.COMMAND_GET_METADATA)
-                            .build()
+                        if (controller.packageName == packageName) {
+                            // The app's own UI must be allowed to set a playlist,
+                            // prepare it and start playback. Without these commands
+                            // the play button appears connected but cannot start a track.
+                            MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                        } else {
+                            // Keep external/platform controllers (including watches)
+                            // restricted to playback, seeking and read-only metadata.
+                            Player.Commands.Builder()
+                                .add(Player.COMMAND_PLAY_PAUSE)
+                                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                                .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                                .add(Player.COMMAND_GET_TIMELINE)
+                                .add(Player.COMMAND_GET_METADATA)
+                                .build()
+                        }
                     )
                     .setAvailableSessionCommands(
                         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
