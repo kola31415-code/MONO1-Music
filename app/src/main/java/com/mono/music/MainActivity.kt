@@ -32,6 +32,8 @@ class MainActivity : Activity() {
         private const val PICK_AUDIO = 1001
         private const val PICK_COVER = 1002
         private const val MAX_TRACK_BYTES = 300L * 1024L * 1024L
+        private const val MAX_LIBRARY_BYTES = 1024L * 1024L * 1024L
+        private const val MAX_TRACK_COUNT = 500
         private const val BG = 0xFF090909.toInt()
         private const val PANEL = 0xFF171717.toInt()
         private const val ACTIVE = 0xFF292929.toInt()
@@ -287,6 +289,12 @@ class MainActivity : Activity() {
                 .trim().take(100).ifBlank { "audio_file" }
             val folder = File(filesDir, "music")
             if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("storage")
+            val existingFiles = folder.listFiles()?.filter { it.isFile } ?: emptyList()
+            if (existingFiles.size >= MAX_TRACK_COUNT) throw IllegalArgumentException("library_full")
+            val existingBytes = existingFiles.sumOf { it.length() }
+            val remainingLibraryBytes = MAX_LIBRARY_BYTES - existingBytes
+            if (remainingLibraryBytes <= 0L) throw IllegalArgumentException("library_full")
+            val allowedBytes = minOf(MAX_TRACK_BYTES, remainingLibraryBytes)
             var candidate = File(folder, "${System.currentTimeMillis()}_$safeName")
             var suffix = 1
             while (candidate.exists()) {
@@ -302,12 +310,12 @@ class MainActivity : Activity() {
                         val read = input.read(buffer)
                         if (read < 0) break
                         total += read
-                        if (total > MAX_TRACK_BYTES) throw IllegalArgumentException("too_large")
+                        if (total > allowedBytes) throw IllegalArgumentException("too_large")
                         out.write(buffer, 0, read)
                     }
                 }
             } ?: throw IllegalStateException("unreadable")
-            candidate.length() > 0L
+            (candidate.length() > 0L).also { valid -> if (!valid) candidate.delete() }
         } catch (_: Exception) {
             output?.delete()
             false
