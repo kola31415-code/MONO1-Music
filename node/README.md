@@ -38,7 +38,7 @@ The app ID is `com.mono.node`, so it can be installed alongside the original MON
 - No INTERNET, Bluetooth, contacts, location, or broad storage permission is declared.
 - Audio is selected using Android's system document picker and copied into app-private storage.
 - Imports are capped at 300 MiB per track and 1 GiB total, with a maximum of 500 tracks.
-- The playback service is not exported to other apps.
+- The media-session service is exported so Android and watch media controllers can connect; the session grants only limited playback and metadata commands.
 - Android cleartext traffic is disabled.
 - Android backup is disabled.
 - The crash report remains local unless the user explicitly copies it.
