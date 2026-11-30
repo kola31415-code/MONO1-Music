@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "MONO-Music"
-include(":app")
+include(":app", ":node")
