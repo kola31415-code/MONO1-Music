@@ -1,12 +1,12 @@
 # MONO NODE
 
-An independently installable offline music player with smartwatch media controls (version 1.2).
+An independently installable offline music player with smartwatch media controls (version 1.3).
 
 ## What it does
 
 - Plays audio files imported through Android's system document picker.
 - Publishes playback state and track metadata through AndroidX Media3 MediaSession.
-- Supports standard play/pause, previous-track and next-track media commands.
+- Supports standard play/pause, previous-track and next-track media commands, including legacy platform skip actions used by some watch controllers.
 - Lets compatible Wear OS watches and Bluetooth media remotes control playback through Android's system media controls.
 - Keeps imported audio and crash diagnostics in this app's private storage.
 
