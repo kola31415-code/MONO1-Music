@@ -10,7 +10,8 @@ import java.io.File
 data class Mp3Metadata(
     val title: String = "",
     val artist: String = "",
-    val lyrics: String = ""
+    val lyrics: String = "",
+    val artwork: ByteArray? = null
 )
 
 object Mp3TagEditor {
@@ -23,7 +24,8 @@ object Mp3TagEditor {
         return Mp3Metadata(
             title = tag?.getFirst(FieldKey.TITLE).orEmpty(),
             artist = tag?.getFirst(FieldKey.ARTIST).orEmpty(),
-            lyrics = tag?.getFirst(FieldKey.LYRICS).orEmpty()
+            lyrics = tag?.getFirst(FieldKey.LYRICS).orEmpty(),
+            artwork = tag?.firstArtwork?.binaryData
         )
     }
 
