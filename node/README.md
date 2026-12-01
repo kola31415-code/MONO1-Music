@@ -1,6 +1,6 @@
 # MONO NODE
 
-An independently installable MONO Music edition for smartwatch media controls (version 1.1).
+An independently installable offline music player with smartwatch media controls (version 1.2).
 
 ## What it does
 
