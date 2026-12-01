@@ -59,7 +59,6 @@ class MainActivity : Activity() {
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
     private val preferences by lazy { getSharedPreferences("mono_node_state", MODE_PRIVATE) }
-    private var restoringState = false
     private val metadataCache = ConcurrentHashMap<String, Mp3Metadata>()
     private var editDialog: AlertDialog? = null
     private var editTitleField: EditText? = null
@@ -522,7 +521,7 @@ class MainActivity : Activity() {
                             try {
                                 if (selectedCover != null) coverFile = prepareCover(selectedCover)
                                 Mp3TagEditor.write(file, title, artist, lyrics, coverFile)
-                                metadataCache[file.absolutePath] = Mp3Metadata(title.trim(), artist.trim(), lyrics)
+                                metadataCache[file.absolutePath] = Mp3TagEditor.read(file)
                                 runOnUiThread {
                                     if (!isFinishing) {
                                         status.text = "Теги MP3 успешно обновлены"
@@ -716,14 +715,12 @@ class MainActivity : Activity() {
         val savedPath = preferences.getString("last_track", null) ?: return
         val index = tracks.indexOfFirst { it.absolutePath == savedPath }
         if (index < 0) return
-        restoringState = true
         val items = buildMediaItems()
         controller.setMediaItems(items, index, preferences.getLong("last_position", 0L).coerceAtLeast(0L))
         controller.prepare()
         currentIndex = index
         updateNowPlaying()
         updatePlayButton()
-        restoringState = false
     }
 
     private fun buildMediaItems() = tracks.map { file ->
