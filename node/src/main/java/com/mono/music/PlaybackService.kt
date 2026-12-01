@@ -32,6 +32,10 @@ class PlaybackService : MediaSessionService() {
                             // restricted to playback, seeking and read-only metadata.
                             Player.Commands.Builder()
                                 .add(Player.COMMAND_PLAY_PAUSE)
+                                // Legacy Android media controls (used by many watches)
+                                // send SEEK_TO_NEXT/PREVIOUS rather than MEDIA_ITEM variants.
+                                .add(Player.COMMAND_SEEK_TO_NEXT)
+                                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                                 .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                                 .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                                 .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
