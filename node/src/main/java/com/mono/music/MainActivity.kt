@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.media3.common.MediaItem
@@ -45,6 +46,8 @@ class MainActivity : Activity() {
     private var player: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private lateinit var trackTitle: TextView
+    private lateinit var trackArtist: TextView
+    private lateinit var coverArt: ImageView
     private lateinit var status: TextView
     private lateinit var playButton: TextView
     private lateinit var library: LinearLayout
@@ -55,6 +58,8 @@ class MainActivity : Activity() {
     private var currentIndex = -1
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
+    private val preferences by lazy { getSharedPreferences("mono_node_state", MODE_PRIVATE) }
+    private var restoringState = false
     private val metadataCache = ConcurrentHashMap<String, Mp3Metadata>()
     private var editDialog: AlertDialog? = null
     private var editTitleField: EditText? = null
@@ -83,11 +88,17 @@ class MainActivity : Activity() {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         currentIndex = controller.currentMediaItemIndex
                         updateNowPlaying()
+                        savePlaybackState()
                     }
+                    override fun onPlaybackStateChanged(playbackState: Int) = savePlaybackState()
                     override fun onIsPlayingChanged(isPlaying: Boolean) = updatePlayButton()
                 })
+                shuffleEnabled = preferences.getBoolean("shuffle", false)
+                repeatMode = preferences.getInt("repeat", Player.REPEAT_MODE_OFF)
                 controller.shuffleModeEnabled = shuffleEnabled
                 controller.repeatMode = repeatMode
+                updateModeButtons()
+                restoreLastTrack(controller)
                 status.text = if (tracks.isEmpty()) "Добавьте музыку с устройства" else "Плеер готов"
                 updatePlayButton()
             } catch (_: Exception) {
@@ -123,17 +134,38 @@ class MainActivity : Activity() {
         })
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(18))
-            background = rounded(PANEL, 22)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = rounded(PANEL, 24)
         }
-        card.addView(label("СЕЙЧАС ИГРАЕТ", 10f, MUTED, true))
-        trackTitle = label("Музыка не выбрана", 21f, WHITE, true).apply {
+        card.addView(label("СЕЙЧАС ИГРАЕТ", 10f, MUTED, true).apply {
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+        })
+        coverArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(ACTIVE, 18)
+            setImageDrawable(roundedPlaceholder())
+            contentDescription = "Обложка текущего трека"
+        }
+        card.addView(coverArt, LinearLayout.LayoutParams(-1, dp(260)).apply {
+            topMargin = dp(16)
+            bottomMargin = dp(18)
+        })
+        trackTitle = label("Музыка не выбрана", 20f, WHITE, true).apply {
             maxLines = 2
+            gravity = Gravity.CENTER
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(14), 0, dp(6))
         }
         card.addView(trackTitle)
-        status = label("Добавьте аудиофайлы с устройства", 12f, MUTED, false)
+        trackArtist = label("MONO NODE · OFFLINE", 11f, MUTED, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, dp(10))
+        }
+        card.addView(trackArtist)
+        status = label("Добавьте аудиофайлы с устройства", 11f, MUTED, false).apply {
+            gravity = Gravity.CENTER
+        }
         card.addView(status)
         content.addView(card)
 
@@ -208,6 +240,10 @@ class MainActivity : Activity() {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
+
+    private fun roundedPlaceholder() = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF242424.toInt(), 0xFF080808.toInt())
+    ).apply { cornerRadius = dp(18).toFloat() }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -569,21 +605,30 @@ class MainActivity : Activity() {
             return
         }
         currentIndex = index
-        val items = tracks.map { file ->
-            val meta = metadataCache[file.absolutePath]
-            MediaItem.Builder().setUri(Uri.fromFile(file))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName(file)).setArtist(meta?.artist).build())
-                .build()
-        }
+        val items = buildMediaItems()
         active.setMediaItems(items, index, 0L)
         active.prepare()
         active.play()
         updateNowPlaying()
         updatePlayButton()
+        savePlaybackState()
     }
 
     private fun updateNowPlaying() {
-        trackTitle.text = tracks.getOrNull(currentIndex)?.let { displayName(it) } ?: "Музыка не выбрана"
+        val file = tracks.getOrNull(currentIndex)
+        trackTitle.text = file?.let { displayName(it) } ?: "Музыка не выбрана"
+        trackArtist.text = file?.let { metadataCache[it.absolutePath]?.artist?.ifBlank { "НЕИЗВЕСТНЫЙ ИСПОЛНИТЕЛЬ" } ?: "ЛОКАЛЬНАЯ КОЛЛЕКЦИЯ" } ?: "MONO NODE · OFFLINE"
+        val artwork = file?.let { metadataCache[it.absolutePath]?.artwork }
+        if (artwork != null && artwork.isNotEmpty()) {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(artwork, 0, artwork.size, options)
+            options.inSampleSize = maxOf(1, maxOf(options.outWidth, options.outHeight) / 900)
+            options.inJustDecodeBounds = false
+            val bitmap = BitmapFactory.decodeByteArray(artwork, 0, artwork.size, options)
+            if (bitmap != null) coverArt.setImageBitmap(bitmap) else coverArt.setImageDrawable(roundedPlaceholder())
+        } else {
+            coverArt.setImageDrawable(roundedPlaceholder())
+        }
         if (::library.isInitialized) {
             for (index in 0 until library.childCount) {
                 library.getChildAt(index).background =
@@ -631,6 +676,7 @@ class MainActivity : Activity() {
     private fun toggleShuffle() {
         shuffleEnabled = !shuffleEnabled
         player?.shuffleModeEnabled = shuffleEnabled
+        preferences.edit().putBoolean("shuffle", shuffleEnabled).apply()
         updateModeButtons()
     }
 
@@ -641,6 +687,7 @@ class MainActivity : Activity() {
             else -> Player.REPEAT_MODE_OFF
         }
         player?.repeatMode = repeatMode
+        preferences.edit().putInt("repeat", repeatMode).apply()
         updateModeButtons()
     }
 
@@ -654,7 +701,45 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun savePlaybackState() {
+        val active = player ?: return
+        val file = tracks.getOrNull(active.currentMediaItemIndex) ?: tracks.getOrNull(currentIndex) ?: return
+        preferences.edit()
+            .putString("last_track", file.absolutePath)
+            .putLong("last_position", active.currentPosition.coerceAtLeast(0L))
+            .putBoolean("shuffle", active.shuffleModeEnabled)
+            .putInt("repeat", active.repeatMode)
+            .apply()
+    }
+
+    private fun restoreLastTrack(controller: MediaController) {
+        val savedPath = preferences.getString("last_track", null) ?: return
+        val index = tracks.indexOfFirst { it.absolutePath == savedPath }
+        if (index < 0) return
+        restoringState = true
+        val items = buildMediaItems()
+        controller.setMediaItems(items, index, preferences.getLong("last_position", 0L).coerceAtLeast(0L))
+        controller.prepare()
+        currentIndex = index
+        updateNowPlaying()
+        updatePlayButton()
+        restoringState = false
+    }
+
+    private fun buildMediaItems() = tracks.map { file ->
+        val meta = metadataCache[file.absolutePath]
+        MediaItem.Builder().setUri(Uri.fromFile(file))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName(file)).setArtist(meta?.artist).setArtworkData(meta?.artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build())
+            .build()
+    }
+
+    override fun onPause() {
+        savePlaybackState()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        savePlaybackState()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         player = null
