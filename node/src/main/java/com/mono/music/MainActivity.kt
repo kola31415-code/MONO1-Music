@@ -662,14 +662,14 @@ class MainActivity : Activity() {
         if (active.mediaItemCount == 0) {
             if (tracks.isNotEmpty()) playTrack(0)
         } else if (active.currentPosition > 3000L) active.seekTo(0L)
-        else active.seekToPreviousMediaItem()
+        else active.seekToPrevious()
     }
 
     private fun skipNext() {
         val active = player ?: return
         if (active.mediaItemCount == 0) {
             if (tracks.isNotEmpty()) playTrack(0)
-        } else active.seekToNextMediaItem()
+        } else active.seekToNext()
     }
 
     private fun toggleShuffle() {
