@@ -102,7 +102,6 @@ class TranscriptionActivity : Activity() {
         result = text("Здесь появится распознанный текст.", 14f, MUTED, false).apply {
             setPadding(0, dp(12), 0, dp(4))
             setTextIsSelectable(true)
-            textIsSelectable = true
         }
         val resultScroll = ScrollView(this).apply {
             isFillViewport = true
