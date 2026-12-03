@@ -14,7 +14,6 @@ include(FetchContent)
 FetchContent_Declare(
     whisper_cpp
     URL https://github.com/ggerganov/whisper.cpp/archive/refs/tags/v1.7.6.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(whisper_cpp)
 
