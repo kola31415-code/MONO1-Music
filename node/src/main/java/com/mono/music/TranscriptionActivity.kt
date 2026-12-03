@@ -301,12 +301,12 @@ class TranscriptionActivity : Activity() {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
+            var dataBytes = 0L
             val output = BufferedOutputStream(FileOutputStream(wavFile))
             try {
                 output.write(ByteArray(44))
-            val chunk = ByteArray(8192)
-            var chunkSize = 0
-            var dataBytes = 0L
+                val chunk = ByteArray(8192)
+                var chunkSize = 0
 
             fun flushChunk() {
                 if (chunkSize > 0) {
