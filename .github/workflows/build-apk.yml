@@ -28,9 +28,7 @@ jobs:
       - name: Prepare offline Russian speech model
         run: |
           mkdir -p node/src/main/assets
-          curl --fail --location --retry 3 --silent --show-error \\
-            https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip \\
-            --output /tmp/vosk-model.zip
+          curl --fail --location --retry 3 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip --output /tmp/vosk-model.zip
           unzip -q /tmp/vosk-model.zip -d node/src/main/assets
           MODEL_DIR=node/src/main/assets/vosk-model-small-ru-0.22
           test -s "$MODEL_DIR/am/final.mdl"
