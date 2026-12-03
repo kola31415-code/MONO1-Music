@@ -118,7 +118,7 @@ class MainActivity : Activity() {
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("M O N O  N O D E", 23f, WHITE, true))
-        brand.addView(label("PERSONAL AUDIO PLAYER", 9f, MUTED, false))
+        brand.addView(label("OFFLINE AUDIO", 9f, MUTED, false))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(label("OFFLINE", 9f, WHITE, true).apply {
             gravity = Gravity.CENTER
@@ -202,6 +202,17 @@ class MainActivity : Activity() {
             topMargin = dp(14)
         })
 
+        val transcriptionButton = control("ТЕКСТ ТЕКУЩЕЙ ПЕСНИ", 50) {
+            openCurrentTrackLyrics()
+        }.apply {
+            textSize = 11f
+            setTextColor(WHITE)
+            background = rounded(ACTIVE, 16)
+        }
+        content.addView(transcriptionButton, LinearLayout.LayoutParams(-1, dp(50)).apply {
+            topMargin = dp(8)
+        })
+
         val section = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -213,7 +224,7 @@ class MainActivity : Activity() {
         content.addView(section)
         library = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(library)
-        content.addView(label("МУЗЫКА ХРАНИТСЯ ЛОКАЛЬНО НА УСТРОЙСТВЕ", 9f, MUTED, false).apply {
+        content.addView(label("ФАЙЛЫ ОСТАЮТСЯ НА УСТРОЙСТВЕ", 9f, MUTED, false).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(24), 0, 0)
         })
@@ -594,6 +605,24 @@ class MainActivity : Activity() {
             output.delete()
             throw e
         } finally { raw.delete() }
+    }
+
+    private fun openCurrentTrackLyrics() {
+        val activePlayer = player
+        if (activePlayer?.isPlaying != true) {
+            status.text = "Сначала запусти песню в MONO NODE"
+            return
+        }
+        val activeIndex = activePlayer.currentMediaItemIndex.takeIf { it in tracks.indices } ?: currentIndex
+        val file = tracks.getOrNull(activeIndex)
+        if (file == null) {
+            status.text = "Сначала выбери песню в медиатеке"
+            return
+        }
+        startActivity(
+            Intent(this, TranscriptionActivity::class.java)
+                .putExtra(TranscriptionActivity.EXTRA_AUDIO_PATH, file.absolutePath)
+        )
     }
 
     private fun playTrack(index: Int) {
