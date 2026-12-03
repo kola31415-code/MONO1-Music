@@ -5,7 +5,7 @@ Offline Android music player with smartwatch media controls and local song-lyric
 ## Features
 
 - Plays audio imported through Android's system document picker.
-- Transcribes the currently selected MONO NODE MP3 track into Russian text.
+- Transcribes the currently playing MONO NODE MP3 track into text, with automatic language detection.
 - Uses embedded MP3 lyrics when available; otherwise runs Whisper Small locally.
 - Copies or exports the resulting text as UTF-8 TXT.
 - MediaSession controls for compatible Wear OS watches and Bluetooth remotes.
@@ -15,7 +15,7 @@ Offline Android music player with smartwatch media controls and local song-lyric
 
 The app uses the multilingual Whisper Small model (ggml-small.bin, approximately 466 MiB) through the Android whisper.cpp runtime. GitHub Actions downloads the model and verifies its published SHA-1 before bundling it into the APK. At runtime, the model is copied from app assets into the app's cache and inference runs locally. No network connection or API key is used.
 
-When a track contains lyrics in its MP3 tags, MONO NODE uses those lyrics first. Otherwise, it decodes the current MP3 to temporary 16 kHz mono WAV audio and transcribes it with Whisper in Russian. The temporary WAV is deleted after recognition.
+When a track contains lyrics in its MP3 tags, MONO NODE uses those lyrics first. Otherwise, it decodes the current MP3 to temporary 16 kHz mono WAV audio and transcribes it with multilingual Whisper language detection. The temporary WAV is deleted after recognition.
 
 **Important limitation:** Whisper is a general multilingual speech-recognition model, not a model fine-tuned specifically for singing. It can produce more coherent results than the previous small Vosk speech model, but loud accompaniment, unusual vocal delivery, backing vocals and unclear pronunciation can still cause mistakes. The app does not promise a perfect lyric transcript.
 
