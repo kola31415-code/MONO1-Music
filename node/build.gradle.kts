@@ -15,8 +15,11 @@ android {
         applicationId = "com.mono.node"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 7
+        versionName = "1.6"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 }
 
