@@ -33,6 +33,7 @@ class TranscriptionActivity : Activity() {
         private const val MODEL_ASSET = "vosk-model-small-ru-0.22"
         private const val SAMPLE_RATE = 16_000
         private const val MAX_AUDIO_BYTES = 300L * 1024L * 1024L
+        private const val MAX_DURATION_US = 3L * 60L * 60L * 1_000_000L
         private const val BG = 0xFF090909.toInt()
         private const val PANEL = 0xFF171717.toInt()
         private const val ACTIVE = 0xFF292929.toInt()
@@ -203,8 +204,9 @@ class TranscriptionActivity : Activity() {
                 }
             }
             val mime = contentResolver.getType(uri)?.lowercase().orEmpty()
-            require(displayName.endsWith(".mp3", ignoreCase = true) ||
-                mime in setOf("audio/mpeg", "audio/mp3", "audio/x-mp3")) {
+            val isMp3Name = displayName.endsWith(".mp3", ignoreCase = true)
+            val isMp3Mime = mime in setOf("audio/mpeg", "audio/mp3", "audio/x-mp3")
+            require(displayName.isBlank() || isMp3Name || isMp3Mime) {
                 "Выбери MP3-файл."
             }
             if (fileSize < 0L) {
@@ -298,6 +300,15 @@ class TranscriptionActivity : Activity() {
             val inputFormat = extractor.getTrackFormat(trackIndex)
             val mime = inputFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Неизвестный формат аудио.")
+            require(mime.equals("audio/mpeg", ignoreCase = true) ||
+                mime.equals("audio/mp3", ignoreCase = true)) {
+                "Этот файл не распознан как MP3."
+            }
+            val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION))
+                inputFormat.getLong(MediaFormat.KEY_DURATION) else -1L
+            require(durationUs <= MAX_DURATION_US || durationUs < 0L) {
+                "Длительность MP3 превышает 3 часа."
+            }
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
@@ -307,6 +318,7 @@ class TranscriptionActivity : Activity() {
             var outputEnded = false
             var outputFormat = inputFormat
             var phase = 0
+            var encodedBytes = 0L
             val samples = ArrayList<Short>(4096)
             val recognizedText = StringBuilder()
 
@@ -322,6 +334,8 @@ class TranscriptionActivity : Activity() {
                             decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEnded = true
                         } else {
+                            encodedBytes += size.toLong()
+                            require(encodedBytes <= MAX_AUDIO_BYTES) { "Файл больше 300 МБ." }
                             decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
                             extractor.advance()
                         }
@@ -337,7 +351,10 @@ class TranscriptionActivity : Activity() {
                             val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                             val pcmEncoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                                 outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else 2
-                            require(pcmEncoding == 2) { "Неподдерживаемый формат PCM." }
+                            require(pcmEncoding == 2 || pcmEncoding == 4) {
+                                "Неподдерживаемый формат PCM."
+                            }
+                            val bytesPerSample = if (pcmEncoding == 4) 4 else 2
                             require(sampleRate in 8_000..192_000 && channels in 1..8) {
                                 "Неподдерживаемые параметры аудио."
                             }
@@ -345,11 +362,18 @@ class TranscriptionActivity : Activity() {
                                 ?: throw IllegalStateException("Ошибка чтения аудио.")
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
-                            buffer.order(ByteOrder.LITTLE_ENDIAN)
-                            while (buffer.remaining() >= channels * 2) {
+                            buffer.order(ByteOrder.nativeOrder())
+                            while (buffer.remaining() >= channels * bytesPerSample) {
                                 var sum = 0
-                                repeat(channels) { sum += buffer.short.toInt() }
-                                val mono = (sum / channels).toShort()
+                                repeat(channels) {
+                                    val sample = if (pcmEncoding == 4) {
+                                        (buffer.float.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt()
+                                    } else {
+                                        buffer.short.toInt()
+                                    }
+                                    sum += sample
+                                }
+                                val mono = (sum / channels).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                                 phase += SAMPLE_RATE
                                 while (phase >= sampleRate) {
                                     samples.add(mono)
