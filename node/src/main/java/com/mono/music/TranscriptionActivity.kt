@@ -205,6 +205,9 @@ class TranscriptionActivity : Activity() {
                 mime in setOf("audio/mpeg", "audio/mp3", "audio/x-mp3")) {
                 "Выбери MP3-файл."
             }
+            if (fileSize < 0L) {
+                fileSize = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+            }
             require(fileSize < 0L || fileSize <= MAX_AUDIO_BYTES) { "Файл больше 300 МБ." }
         } catch (error: Exception) {
             status.text = error.message ?: "Не удалось открыть файл."
@@ -346,7 +349,7 @@ class TranscriptionActivity : Activity() {
                                 repeat(channels) { sum += buffer.short.toInt() }
                                 val mono = (sum / channels).toShort()
                                 phase += SAMPLE_RATE
-                                if (phase >= sampleRate) {
+                                while (phase >= sampleRate) {
                                     samples.add(mono)
                                     phase -= sampleRate
                                 }
