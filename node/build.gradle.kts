@@ -11,13 +11,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    ndkVersion = "27.0.12077973"
     defaultConfig {
         applicationId = "com.mono.node"
         minSdk = 26
         targetSdk = 35
         versionCode = 4
-        versionName = "1.3"
+        versionName = "1.4"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        externalNativeBuild {
+            cmake { cppFlags += "-std=c++17" }
+        }
     }
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
+    }
+    androidResources { noCompress += "bin" }
 }
 
 dependencies {
