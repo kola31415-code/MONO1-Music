@@ -598,6 +598,39 @@ class MainActivity : Activity() {
                 form.addView(editTitleField)
                 form.addView(editArtistField)
                 form.addView(editLyricsField)
+                lateinit var transcribeButton: TextView
+                transcribeButton = control("РАСПОЗНАТЬ ТЕКСТ ОФЛАЙН", 46) {
+                    transcribeButton.isEnabled = false
+                    status.text = "Подготовка Whisper и распознавание…"
+                    Thread {
+                        try {
+                            val recognized = WhisperTranscriber.transcribe(this@MainActivity, file)
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    editLyricsField?.setText(recognized)
+                                    status.text = "Текст распознан офлайн — проверьте результат перед сохранением"
+                                    transcribeButton.isEnabled = true
+                                }
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    status.text = error.message?.take(140) ?: "Не удалось распознать текст"
+                                    transcribeButton.isEnabled = true
+                                }
+                            }
+                        }
+                    }.start()
+                }.apply {
+                    textSize = 11f
+                    background = rounded(ACTIVE, 14)
+                }
+                form.addView(transcribeButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
+                    topMargin = dp(8)
+                })
+                form.addView(label("РАБОТАЕТ БЕЗ ИНТЕРНЕТА · РУССКИЙ И АНГЛИЙСКИЙ", 9f, MUTED, false).apply {
+                    setPadding(0, dp(6), 0, dp(4))
+                })
                 editCoverLabel = label("ОБЛОЖКА НЕ ИЗМЕНЕНА", 10f, MUTED, true).apply { setPadding(0, dp(12), 0, dp(8)) }
                 form.addView(editCoverLabel)
                 form.addView(control("ВЫБРАТЬ ОБЛОЖКУ", 46) {
