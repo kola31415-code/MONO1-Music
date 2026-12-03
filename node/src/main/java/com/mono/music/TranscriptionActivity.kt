@@ -47,6 +47,7 @@ class TranscriptionActivity : Activity() {
     private lateinit var copyButton: TextView
     private lateinit var saveButton: TextView
     private var transcript = ""
+    @Volatile private var cancelled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -309,7 +310,7 @@ class TranscriptionActivity : Activity() {
             val samples = ArrayList<Short>(4096)
             val recognizedText = StringBuilder()
 
-            while (!outputEnded) {
+            while (!outputEnded && !cancelled && !Thread.currentThread().isInterrupted) {
                 if (!inputEnded) {
                     val inputIndex = decoder.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -371,6 +372,7 @@ class TranscriptionActivity : Activity() {
                     }
                 }
             }
+            if (cancelled || Thread.currentThread().isInterrupted) throw InterruptedException("Распознавание отменено.")
             val finalSegment = JSONObject(recognizer.finalResult).optString("text").trim()
             if (finalSegment.isNotBlank()) recognizedText.append(finalSegment)
             return recognizedText.toString()
@@ -399,6 +401,7 @@ class TranscriptionActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelled = true
         worker.shutdownNow()
         super.onDestroy()
     }
