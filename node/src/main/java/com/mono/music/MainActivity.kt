@@ -103,20 +103,19 @@ class MainActivity : Activity() {
                         updateNowPlaying()
                         savePlaybackState()
                     }
-                    override fun onPlaybackStateChanged(playbackState: Int) = savePlaybackState()
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    updatePlayButton()
-                    updateProgress()
-                }
-                override fun onPlaybackStateChanged(playbackState: Int) {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        updatePlayButton()
+                        updateProgress()
+                    }
+                    override fun onPlaybackStateChanged(playbackState: Int) {
                     updateProgress()
                     savePlaybackState()
                 }
-                override fun onPositionDiscontinuity(
-                    oldPosition: Player.PositionInfo,
-                    newPosition: Player.PositionInfo,
-                    reason: Int
-                ) = updateProgress()
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo,
+                        reason: Int
+                    ) = updateProgress()
                 })
                 shuffleEnabled = preferences.getBoolean("shuffle", false)
                 repeatMode = preferences.getInt("repeat", Player.REPEAT_MODE_OFF)
