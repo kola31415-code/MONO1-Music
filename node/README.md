@@ -1,23 +1,29 @@
 # MONO NODE
 
-An independently installable offline music player with smartwatch media controls (version 1.3).
+Offline Android music player with smartwatch media controls and local speech-to-text (version 1.4).
 
-## What it does
+## Features
 
-- Plays audio files imported through Android's system document picker.
-- Publishes playback state and track metadata through AndroidX Media3 MediaSession.
-- Supports standard play/pause, previous-track and next-track media commands, including legacy platform skip actions used by some watch controllers.
-- Lets compatible Wear OS watches and Bluetooth media remotes control playback through Android's system media controls.
-- Keeps imported audio and crash diagnostics in this app's private storage.
+- Plays audio imported through Android's system document picker.
+- Offline Russian speech recognition: MP3 → text using the Vosk Small Russian model.
+- Copies or exports transcripts as UTF-8 TXT files.
+- MediaSession controls for compatible Wear OS watches and Bluetooth remotes.
+- Audio, model files, transcripts and crash diagnostics stay on the device.
+
+## Offline transcription
+
+The Russian Vosk model is downloaded by the GitHub Actions build and bundled into the MONO NODE APK. On first use, the app copies it into private app storage. Recognition and MP3 decoding then run entirely on-device; the app does not request the INTERNET permission and does not upload audio.
+
+The bundled model is `vosk-model-small-ru-0.22` (approximately 45 MB). It is compact and works on modest phones, but recognition quality and punctuation may be lower than larger Whisper models. The APK is correspondingly larger. The model is provided by the Vosk project; see the [official model catalogue](https://alphacephei.com/vosk/models) for model details and licensing.
 
 ## Smartwatch setup
 
-1. Install MONO NODE on the Android phone.
-2. Pair the watch with the phone using the watch manufacturer's normal setup process.
-3. Open MONO NODE and start a playlist.
-4. On the watch, open its media controls / media player screen and select the phone's active media session if prompted.
+1. Install MONO NODE on the phone.
+2. Pair the watch through the manufacturer's normal setup.
+3. Start playback in MONO NODE.
+4. Open the watch's media controls and select the phone's media session if prompted.
 
-No separate watch companion app, account, cloud service, or Bluetooth permission is required for standard media-session controls. Actual watch UI and compatibility depend on the watch model and its operating system. MONO NODE does not promise standalone playback on the watch.
+No companion app, account, cloud service or Bluetooth permission is required for standard media-session controls. Watch UI and compatibility depend on the watch and its operating system. MONO NODE does not promise standalone playback on the watch.
 
 ## Build
 
@@ -27,20 +33,19 @@ From the repository root:
 gradle :node:assembleDebug
 ```
 
-APK output:
+The standalone Gradle command expects the model directory at `node/src/main/assets/vosk-model-small-ru-0.22/`. GitHub Actions downloads and prepares it automatically before building.
 
-`node/build/outputs/apk/debug/node-debug.apk`
+APK output: `node/build/outputs/apk/debug/node-debug.apk`.
+The app ID is `com.mono.node`, so it can be installed alongside MONO Music.
 
-The app ID is `com.mono.node`, so it can be installed alongside the original MONO Music app.
+## Security
 
-## Security notes
-
-- No INTERNET, Bluetooth, contacts, location, or broad storage permission is declared.
-- Audio is selected using Android's system document picker and copied into app-private storage.
-- Imports are capped at 300 MiB per track and 1 GiB total, with a maximum of 500 tracks.
-- The media-session service is exported so Android and watch media controllers can connect; the session grants only limited playback and metadata commands.
-- Android cleartext traffic is disabled.
-- Android backup is disabled.
-- The crash report remains local unless the user explicitly copies it.
+- No INTERNET, Bluetooth, contacts, location or broad storage permission is declared.
+- Audio is selected through Android's document picker and stored in app-private storage.
+- Imports are limited to 300 MiB per track, 1 GiB total and 500 tracks.
+- The transcription activity is not exported to other apps.
+- The media-session service remains exported for Android and watch controllers; its Media3 callback limits external controllers to playback, seeking and read-only metadata commands.
+- Cleartext traffic and Android backup are disabled.
+- Crash reports remain local unless the user explicitly copies them.
 
 The APK is a debug build until a release signing key and release process are configured.
