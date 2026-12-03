@@ -10,7 +10,6 @@
         android:label="MONO NODE"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
-        <activity android:name="com.mono.music.TranscriptionActivity" android:exported="false" />
         <activity android:name="com.mono.music.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
