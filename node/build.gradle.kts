@@ -28,4 +28,5 @@ dependencies {
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
     implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
