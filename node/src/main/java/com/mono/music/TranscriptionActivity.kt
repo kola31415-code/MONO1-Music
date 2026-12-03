@@ -16,6 +16,7 @@ import android.provider.OpenableColumns
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import org.vosk.Model
