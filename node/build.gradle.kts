@@ -15,8 +15,8 @@ android {
         applicationId = "com.mono.node"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -27,6 +27,4 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
-    implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
