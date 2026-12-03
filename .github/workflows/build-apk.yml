@@ -25,6 +25,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Set up Android NDK and CMake
+        run: sdkmanager "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Download offline Whisper Tiny model
+        run: |
+          mkdir -p node/src/main/assets
+          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny.bin \\
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          test "$(stat -c%s node/src/main/assets/ggml-tiny.bin)" -gt 10000000
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload MONO Music APK
