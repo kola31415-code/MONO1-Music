@@ -9,6 +9,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -18,6 +21,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -50,6 +54,16 @@ class MainActivity : Activity() {
     private lateinit var coverArt: ImageView
     private lateinit var status: TextView
     private lateinit var playButton: TextView
+    private lateinit var progressBar: SeekBar
+    private lateinit var elapsedLabel: TextView
+    private lateinit var durationLabel: TextView
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private val progressUpdater = object : Runnable {
+        override fun run() {
+            updateProgress()
+            progressHandler.postDelayed(this, 500L)
+        }
+    }
     private lateinit var library: LinearLayout
     private lateinit var countLabel: TextView
     private lateinit var shuffleButton: TextView
@@ -90,7 +104,19 @@ class MainActivity : Activity() {
                         savePlaybackState()
                     }
                     override fun onPlaybackStateChanged(playbackState: Int) = savePlaybackState()
-                    override fun onIsPlayingChanged(isPlaying: Boolean) = updatePlayButton()
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    updatePlayButton()
+                    updateProgress()
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    updateProgress()
+                    savePlaybackState()
+                }
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int
+                ) = updateProgress()
                 })
                 shuffleEnabled = preferences.getBoolean("shuffle", false)
                 repeatMode = preferences.getInt("repeat", Player.REPEAT_MODE_OFF)
@@ -162,6 +188,42 @@ class MainActivity : Activity() {
             setPadding(0, dp(7), 0, dp(10))
         }
         card.addView(trackArtist)
+
+        val progressTimes = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        elapsedLabel = label("0:00", 10f, MUTED, false)
+        durationLabel = label("0:00", 10f, MUTED, false).apply { gravity = Gravity.END }
+        progressTimes.addView(elapsedLabel, LinearLayout.LayoutParams(0, -2, 1f))
+        progressTimes.addView(durationLabel, LinearLayout.LayoutParams(0, -2, 1f))
+        card.addView(progressTimes, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
+        progressBar = SeekBar(this).apply {
+            max = 1000
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(WHITE)
+            thumbTintList = android.content.res.ColorStateList.valueOf(WHITE)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFF444444.toInt())
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val total = player?.duration?.takeIf { it > 0L } ?: 0L
+                        elapsedLabel.text = formatTime(total * value / 1000L)
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    val active = player ?: return
+                    val total = active.duration
+                    if (total > 0L) active.seekTo(total * (seekBar?.progress ?: 0) / 1000L)
+                    updateProgress()
+                }
+            })
+        }
+        card.addView(progressBar, LinearLayout.LayoutParams(-1, dp(32)))
+
         status = label("Добавьте аудиофайлы с устройства", 11f, MUTED, false).apply {
             gravity = Gravity.CENTER
         }
@@ -227,6 +289,17 @@ class MainActivity : Activity() {
         updateModeButtons()
     }
 
+    override fun onStart() {
+        super.onStart()
+        progressHandler.removeCallbacks(progressUpdater)
+        progressHandler.post(progressUpdater)
+    }
+
+    override fun onStop() {
+        progressHandler.removeCallbacks(progressUpdater)
+        super.onStop()
+    }
+
     private fun label(value: String, size: Float, color: Int, bold: Boolean) =
         TextView(this).apply {
             text = value
@@ -240,9 +313,48 @@ class MainActivity : Activity() {
         cornerRadius = dp(radius).toFloat()
     }
 
-    private fun roundedPlaceholder() = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF242424.toInt(), 0xFF080808.toInt())
-    ).apply { cornerRadius = dp(18).toFloat() }
+    private fun roundedPlaceholder(): LayerDrawable {
+        fun disc(color: Int, stroke: Int = 0, strokeColor: Int = Color.TRANSPARENT) =
+            GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(color)
+                if (stroke > 0) setStroke(dp(stroke), strokeColor)
+            }
+        return LayerDrawable(arrayOf(
+            disc(0xFF202020.toInt(), 1, 0xFF555555.toInt()),
+            disc(0xFF303030.toInt(), 1, 0xFF555555.toInt()),
+            disc(0xFF171717.toInt(), 1, 0xFF444444.toInt()),
+            disc(0xFFBDBDBD.toInt()),
+            disc(0xFF111111.toInt())
+        )).apply {
+            setLayerInset(1, dp(12), dp(12), dp(12), dp(12))
+            setLayerInset(2, dp(26), dp(26), dp(26), dp(26))
+            setLayerInset(3, dp(112), dp(112), dp(112), dp(112))
+            setLayerInset(4, dp(119), dp(119), dp(119), dp(119))
+        }
+    }
+
+    private fun formatTime(milliseconds: Long): String {
+        val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(java.util.Locale.ROOT, "%d:%02d", minutes, seconds)
+    }
+
+    private fun updateProgress() {
+        if (!::progressBar.isInitialized) return
+        val active = player
+        val duration = active?.duration?.takeIf { it > 0L } ?: 0L
+        val position = active?.currentPosition?.coerceAtLeast(0L)?.coerceAtMost(duration) ?: 0L
+        if (!progressBar.isPressed) {
+            progressBar.progress = if (duration > 0L) ((position * 1000L) / duration).toInt() else 0
+            elapsedLabel.text = formatTime(position)
+        }
+        durationLabel.text = formatTime(duration)
+        progressBar.isEnabled = duration > 0L
+    }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -628,6 +740,7 @@ class MainActivity : Activity() {
         } else {
             coverArt.setImageDrawable(roundedPlaceholder())
         }
+        updateProgress()
         if (::library.isInitialized) {
             for (index in 0 until library.childCount) {
                 library.getChildAt(index).background =
@@ -737,6 +850,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         savePlaybackState()
+        progressHandler.removeCallbacks(progressUpdater)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         player = null
