@@ -101,7 +101,11 @@ class TranscriptionActivity : Activity() {
             setTextIsSelectable(true)
             textIsSelectable = true
         }
-        resultCard.addView(result)
+        val resultScroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(result)
+        }
+        resultCard.addView(resultScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(resultCard, LinearLayout.LayoutParams(-1, 0, 1f).apply {
             topMargin = dp(8)
         })
@@ -243,12 +247,16 @@ class TranscriptionActivity : Activity() {
     private fun ensureModel(): String {
         val target = File(filesDir, MODEL_ASSET)
         val marker = File(target, "am/final.mdl")
-        if (marker.isFile && marker.length() > 0L) return target.absolutePath
+        val ready = File(filesDir, "$MODEL_ASSET.ready")
+        if (ready.isFile && marker.isFile && marker.length() > 0L) return target.absolutePath
 
         target.deleteRecursively()
+        ready.delete()
         require(target.mkdirs()) { "Не удалось подготовить модель." }
         copyAssetDirectory(MODEL_ASSET, target)
         require(marker.isFile && marker.length() > 0L) { "Модель не найдена в приложении." }
+        require(File(target, "conf/model.conf").isFile) { "Модель повреждена." }
+        ready.writeText("ready")
         return target.absolutePath
     }
 
