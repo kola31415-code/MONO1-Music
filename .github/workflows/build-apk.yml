@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main", "feature/offline-whisper-lyrics" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "feature/default-cover-playback-progress" ]
   workflow_dispatch:
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
       - name: Download offline Whisper Tiny model
         run: |
           mkdir -p node/src/main/assets
-          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny.bin \\
+          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny.bin \
             https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
           test "$(stat -c%s node/src/main/assets/ggml-tiny.bin)" -gt 10000000
       - name: Build debug APK
