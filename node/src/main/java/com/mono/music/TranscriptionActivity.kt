@@ -87,7 +87,7 @@ class TranscriptionActivity : Activity() {
         modelCard.addView(text("Whisper Small · Multilingual", 15f, WHITE, true).apply {
             setPadding(0, dp(7), 0, dp(4))
         })
-        modelCard.addView(text("Около 466 МБ · русский язык · работает офлайн", 11f, MUTED, false))
+        modelCard.addView(text("Около 466 МБ · несколько языков · офлайн", 11f, MUTED, false))
         root.addView(modelCard)
 
         status = text("Подготовка…", 12f, MUTED, false).apply {
@@ -225,7 +225,7 @@ class TranscriptionActivity : Activity() {
                     }
                     try {
                         val config = WhisperConfig(
-                            language = "ru",
+                            language = "auto",
                             translate = false,
                             threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
                             printTimestamps = false
@@ -302,7 +302,8 @@ class TranscriptionActivity : Activity() {
             decoder.start()
 
             val output = BufferedOutputStream(FileOutputStream(wavFile))
-            output.write(ByteArray(44))
+            try {
+                output.write(ByteArray(44))
             val chunk = ByteArray(8192)
             var chunkSize = 0
             var dataBytes = 0L
@@ -419,9 +420,11 @@ class TranscriptionActivity : Activity() {
                 }
             }
 
-            flushChunk()
-            output.flush()
-            output.close()
+                flushChunk()
+                output.flush()
+            } finally {
+                output.close()
+            }
             writeWavHeader(wavFile, dataBytes)
             require(dataBytes > 0L) { "Не удалось декодировать аудио." }
             return wavFile
