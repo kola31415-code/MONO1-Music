@@ -608,7 +608,12 @@ class MainActivity : Activity() {
     }
 
     private fun openCurrentTrackLyrics() {
-        val activeIndex = player?.currentMediaItemIndex?.takeIf { it in tracks.indices } ?: currentIndex
+        val activePlayer = player
+        if (activePlayer?.isPlaying != true) {
+            status.text = "Сначала запусти песню в MONO NODE"
+            return
+        }
+        val activeIndex = activePlayer.currentMediaItemIndex.takeIf { it in tracks.indices } ?: currentIndex
         val file = tracks.getOrNull(activeIndex)
         if (file == null) {
             status.text = "Сначала выбери песню в медиатеке"
