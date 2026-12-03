@@ -15,9 +15,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import org.vosk.Model
@@ -218,9 +216,7 @@ class TranscriptionActivity : Activity() {
                 runOnUiThread { if (!isFinishing) status.text = "Распознавание…" }
                 Model(modelPath).use { model ->
                     Recognizer(model, SAMPLE_RATE.toFloat()).use { recognizer ->
-                        decodeAudio(uri, recognizer)
-                        val finalText = JSONObject(recognizer.finalResult).optString("text").trim()
-                        transcript = finalText
+                        transcript = decodeAudio(uri, recognizer).trim()
                     }
                 }
                 runOnUiThread {
@@ -274,7 +270,7 @@ class TranscriptionActivity : Activity() {
         }
     }
 
-    private fun decodeAudio(uri: Uri, recognizer: Recognizer) {
+    private fun decodeAudio(uri: Uri, recognizer: Recognizer): String {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         try {
@@ -296,6 +292,7 @@ class TranscriptionActivity : Activity() {
             var outputFormat = inputFormat
             var phase = 0
             val samples = ArrayList<Short>(4096)
+            val recognizedText = StringBuilder()
 
             while (!outputEnded) {
                 if (!inputEnded) {
@@ -347,7 +344,10 @@ class TranscriptionActivity : Activity() {
                                 val pcm = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                                 samples.forEach { pcm.putShort(it) }
                                 val bytes = pcm.array()
-                                recognizer.acceptWaveForm(bytes, bytes.size)
+                                if (recognizer.acceptWaveForm(bytes, bytes.size)) {
+                                    val segment = JSONObject(recognizer.result).optString("text").trim()
+                                    if (segment.isNotBlank()) recognizedText.append(segment).append(' ')
+                                }
                                 samples.clear()
                             }
                         }
@@ -356,6 +356,9 @@ class TranscriptionActivity : Activity() {
                     }
                 }
             }
+            val finalSegment = JSONObject(recognizer.finalResult).optString("text").trim()
+            if (finalSegment.isNotBlank()) recognizedText.append(finalSegment)
+            return recognizedText.toString()
         } finally {
             try { decoder?.stop() } catch (_: Exception) { }
             decoder?.release()
