@@ -202,17 +202,6 @@ class MainActivity : Activity() {
             topMargin = dp(14)
         })
 
-        val transcriptionButton = control("ТЕКСТ ТЕКУЩЕЙ ПЕСНИ", 50) {
-            openCurrentTrackLyrics()
-        }.apply {
-            textSize = 11f
-            setTextColor(WHITE)
-            background = rounded(ACTIVE, 16)
-        }
-        content.addView(transcriptionButton, LinearLayout.LayoutParams(-1, dp(50)).apply {
-            topMargin = dp(8)
-        })
-
         val section = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -605,24 +594,6 @@ class MainActivity : Activity() {
             output.delete()
             throw e
         } finally { raw.delete() }
-    }
-
-    private fun openCurrentTrackLyrics() {
-        val activePlayer = player
-        if (activePlayer?.isPlaying != true) {
-            status.text = "Сначала запусти песню в MONO NODE"
-            return
-        }
-        val activeIndex = activePlayer.currentMediaItemIndex.takeIf { it in tracks.indices } ?: currentIndex
-        val file = tracks.getOrNull(activeIndex)
-        if (file == null) {
-            status.text = "Сначала выбери песню в медиатеке"
-            return
-        }
-        startActivity(
-            Intent(this, TranscriptionActivity::class.java)
-                .putExtra(TranscriptionActivity.EXTRA_AUDIO_PATH, file.absolutePath)
-        )
     }
 
     private fun playTrack(index: Int) {
