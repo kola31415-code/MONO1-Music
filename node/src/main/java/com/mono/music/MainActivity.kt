@@ -103,14 +103,14 @@ class MainActivity : Activity() {
                         updateNowPlaying()
                         savePlaybackState()
                     }
-                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
                         updatePlayButton()
                         updateProgress()
                     }
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                    updateProgress()
-                    savePlaybackState()
-                }
+                        updateProgress()
+                        savePlaybackState()
+                    }
                     override fun onPositionDiscontinuity(
                         oldPosition: Player.PositionInfo,
                         newPosition: Player.PositionInfo,
