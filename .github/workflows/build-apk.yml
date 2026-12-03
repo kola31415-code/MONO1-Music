@@ -25,6 +25,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Prepare offline Russian speech model
+        run: |
+          mkdir -p node/src/main/assets
+          curl --fail --location --retry 3 --silent --show-error \\
+            https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip \\
+            --output /tmp/vosk-model.zip
+          unzip -q /tmp/vosk-model.zip -d node/src/main/assets
+          MODEL_DIR=node/src/main/assets/vosk-model-small-ru-0.22
+          test -s "$MODEL_DIR/am/final.mdl"
+          if [ ! -s "$MODEL_DIR/uuid" ]; then cat /proc/sys/kernel/random/uuid > "$MODEL_DIR/uuid"; fi
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload MONO Music APK
@@ -36,6 +46,6 @@ jobs:
       - name: Upload MONO NODE APK
         uses: actions/upload-artifact@v4
         with:
-          name: MONO-NODE-1.3-debug
+          name: MONO-NODE-1.4-debug
           path: node/build/outputs/apk/debug/node-debug.apk
           if-no-files-found: error
