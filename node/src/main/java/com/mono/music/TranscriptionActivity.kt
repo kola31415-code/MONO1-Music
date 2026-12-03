@@ -11,26 +11,27 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
-import android.net.Uri
-import android.provider.OpenableColumns
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
+import dev.ffmpegkit.whisper.Whisper
+import dev.ffmpegkit.whisper.WhisperConfig
+import kotlinx.coroutines.runBlocking
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 class TranscriptionActivity : Activity() {
     companion object {
-        private const val PICK_AUDIO = 4101
+        const val EXTRA_AUDIO_PATH = "com.mono.node.EXTRA_AUDIO_PATH"
         private const val SAVE_TEXT = 4102
-        private const val MODEL_ASSET = "vosk-model-small-ru-0.22"
+        private const val MODEL_ASSET = "models/ggml-small.bin"
         private const val SAMPLE_RATE = 16_000
         private const val MAX_AUDIO_BYTES = 300L * 1024L * 1024L
         private const val MAX_DURATION_US = 3L * 60L * 60L * 1_000_000L
@@ -44,11 +45,9 @@ class TranscriptionActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var status: TextView
     private lateinit var result: TextView
-    private lateinit var selectButton: TextView
     private lateinit var copyButton: TextView
     private lateinit var saveButton: TextView
     private var transcript = ""
-    @Volatile private var cancelled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +55,13 @@ class TranscriptionActivity : Activity() {
         window.navigationBarColor = BG
         window.decorView.systemUiVisibility = 0
         buildUi()
+
+        val path = intent.getStringExtra(EXTRA_AUDIO_PATH)
+        if (path.isNullOrBlank()) {
+            status.text = "Вернись в плеер и выбери песню."
+        } else {
+            startTranscription(File(path))
+        }
     }
 
     private fun buildUi() {
@@ -64,11 +70,11 @@ class TranscriptionActivity : Activity() {
             setPadding(dp(20), dp(24), dp(20), dp(24))
             setBackgroundColor(BG)
         }
-        root.addView(text("MONO NODE  /  TOOLS", 10f, MUTED, true))
-        root.addView(text("Аудио → текст", 28f, WHITE, true).apply {
+        root.addView(text("MONO NODE  /  LYRICS", 10f, MUTED, true))
+        root.addView(text("Текст песни", 28f, WHITE, true).apply {
             setPadding(0, dp(12), 0, dp(6))
         })
-        root.addView(text("Распознавание речи на устройстве. Без сети.", 13f, MUTED, false).apply {
+        root.addView(text("Локальное распознавание вокала. Без сети.", 13f, MUTED, false).apply {
             setPadding(0, 0, 0, dp(22))
         })
 
@@ -77,18 +83,14 @@ class TranscriptionActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = rounded(PANEL, 18)
         }
-        modelCard.addView(text("МОДЕЛЬ", 9f, MUTED, true))
-        modelCard.addView(text("Русский · Vosk Small", 15f, WHITE, true).apply {
+        modelCard.addView(text("МОДЕЛЬ РАСПОЗНАВАНИЯ", 9f, MUTED, true))
+        modelCard.addView(text("Whisper Small · Multilingual", 15f, WHITE, true).apply {
             setPadding(0, dp(7), 0, dp(4))
         })
-        modelCard.addView(text("Модель встроена в приложение. Интернет не нужен.", 11f, MUTED, false))
+        modelCard.addView(text("Около 466 МБ · русский язык · работает офлайн", 11f, MUTED, false))
         root.addView(modelCard)
 
-        selectButton = button("ВЫБРАТЬ MP3", true) { pickAudio() }
-        root.addView(selectButton, LinearLayout.LayoutParams(-1, dp(54)).apply {
-            topMargin = dp(18)
-        })
-        status = text("Выбери аудиофайл для распознавания.", 12f, MUTED, false).apply {
+        status = text("Подготовка…", 12f, MUTED, false).apply {
             setPadding(dp(2), dp(14), dp(2), dp(12))
         }
         root.addView(status)
@@ -98,8 +100,8 @@ class TranscriptionActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = rounded(PANEL, 18)
         }
-        resultCard.addView(text("РЕЗУЛЬТАТ", 9f, MUTED, true))
-        result = text("Здесь появится распознанный текст.", 14f, MUTED, false).apply {
+        resultCard.addView(text("РАСПОЗНАННЫЙ ТЕКСТ", 9f, MUTED, true))
+        result = text("Здесь появится текст песни.", 14f, MUTED, false).apply {
             setPadding(0, dp(12), 0, dp(4))
             setTextIsSelectable(true)
         }
@@ -130,7 +132,7 @@ class TranscriptionActivity : Activity() {
             topMargin = dp(14)
         })
 
-        val back = button("НАЗАД", false) { finish() }
+        val back = button("НАЗАД К ПЛЕЕРУ", false) { finish() }
         root.addView(back, LinearLayout.LayoutParams(-1, dp(44)).apply {
             topMargin = dp(10)
         })
@@ -166,136 +168,118 @@ class TranscriptionActivity : Activity() {
             setOnClickListener { if (isEnabled) action() }
         }
 
-    private fun pickAudio() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/mpeg"
-        }
-        startActivityForResult(intent, PICK_AUDIO)
-    }
-
-    @Deprecated("Handled for compatibility with the system document picker")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) return
-        val uri = data.data!!
-        when (requestCode) {
-            PICK_AUDIO -> transcribe(uri)
-            SAVE_TEXT -> try {
-                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
-                    it.write(transcript)
-                } ?: throw IllegalStateException("Не удалось открыть файл")
-                status.text = "Текст сохранён."
-            } catch (_: Exception) {
-                status.text = "Не удалось сохранить файл."
-            }
-        }
-    }
-
-    private fun transcribe(uri: Uri) {
+    private fun startTranscription(audio: File) {
         try {
-            var displayName = ""
-            var fileSize = -1L
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
-                if (it.moveToFirst()) {
-                    displayName = it.getString(0).orEmpty()
-                    fileSize = if (it.isNull(1)) -1L else it.getLong(1)
-                }
+            val musicDirectory = File(filesDir, "music").canonicalFile
+            require(audio.isFile && audio.canonicalFile.parentFile == musicDirectory) {
+                "Не удалось найти выбранный трек в медиатеке."
             }
-            val mime = contentResolver.getType(uri)?.lowercase().orEmpty()
-            val isMp3Name = displayName.endsWith(".mp3", ignoreCase = true)
-            val isMp3Mime = mime in setOf("audio/mpeg", "audio/mp3", "audio/x-mp3")
-            require(displayName.isBlank() || isMp3Name || isMp3Mime) {
-                "Выбери MP3-файл."
+            require(audio.extension.equals("mp3", ignoreCase = true)) {
+                "Пока поддерживаются MP3-файлы."
             }
-            if (fileSize < 0L) {
-                fileSize = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
-            }
-            require(fileSize < 0L || fileSize <= MAX_AUDIO_BYTES) { "Файл больше 300 МБ." }
+            require(audio.length() in 1..MAX_AUDIO_BYTES) { "Размер трека должен быть до 300 МБ." }
         } catch (error: Exception) {
-            status.text = error.message ?: "Не удалось открыть файл."
+            status.text = error.message ?: "Не удалось открыть песню."
             return
         }
-        selectButton.isEnabled = false
+
         copyButton.isEnabled = false
         saveButton.isEnabled = false
         transcript = ""
         result.text = ""
         result.setTextColor(WHITE)
-        status.text = "Подготовка модели…"
+        status.text = "Проверяю, есть ли текст в тегах MP3…"
+
         worker.execute {
+            var wavFile: File? = null
             try {
-                val modelPath = ensureModel()
-                runOnUiThread { if (!isFinishing) status.text = "Распознавание…" }
-                Model(modelPath).use { model ->
-                    Recognizer(model, SAMPLE_RATE.toFloat()).use { recognizer ->
-                        transcript = decodeAudio(uri, recognizer).trim()
+                val embeddedLyrics = try {
+                    Mp3TagEditor.read(audio).lyrics.trim()
+                } catch (_: Exception) {
+                    ""
+                }
+
+                val recognized = if (embeddedLyrics.isNotBlank()) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            status.text = "Найден готовый текст внутри MP3."
+                        }
+                    }
+                    embeddedLyrics
+                } else {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            status.text = "Подготавливаю аудио для Whisper…"
+                        }
+                    }
+                    wavFile = decodeToWav(audio)
+
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            status.text = "Распознаю вокал. Это может занять несколько минут…"
+                        }
+                    }
+
+                    val model = runBlocking {
+                        Whisper.loadModelFromAsset(applicationContext, MODEL_ASSET)
+                    }
+                    try {
+                        val config = WhisperConfig(
+                            language = "ru",
+                            translate = false,
+                            threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+                            printTimestamps = false
+                        )
+                        runBlocking {
+                            Whisper.transcribe(model, wavFile!!.absolutePath, config).text.trim()
+                        }
+                    } finally {
+                        Whisper.releaseModel(model)
                     }
                 }
+
+                transcript = recognized
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        result.text = transcript.ifBlank { "Речь не обнаружена." }
+                        result.text = transcript.ifBlank {
+                            "Не удалось разобрать слова в этой записи."
+                        }
                         result.setTextColor(WHITE)
-                        status.text = "Готово."
+                        status.text = if (embeddedLyrics.isNotBlank()) {
+                            "Готово · использован текст из MP3."
+                        } else {
+                            "Готово · Whisper Small · " + audio.name
+                        }
                         copyButton.isEnabled = transcript.isNotBlank()
                         saveButton.isEnabled = transcript.isNotBlank()
-                        selectButton.isEnabled = true
                     }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        status.text = error.message?.take(160) ?: "Не удалось распознать аудио."
-                        selectButton.isEnabled = true
+                        status.text = error.message?.take(180)
+                            ?: "Не удалось распознать песню."
                     }
                 }
+            } finally {
+                wavFile?.delete()
             }
         }
     }
 
-    private fun ensureModel(): String {
-        val target = File(filesDir, MODEL_ASSET)
-        val marker = File(target, "am/final.mdl")
-        val ready = File(filesDir, "$MODEL_ASSET.ready")
-        if (ready.isFile && marker.isFile && marker.length() > 0L) return target.absolutePath
-
-        target.deleteRecursively()
-        ready.delete()
-        require(target.mkdirs()) { "Не удалось подготовить модель." }
-        copyAssetDirectory(MODEL_ASSET, target)
-        require(marker.isFile && marker.length() > 0L) { "Модель не найдена в приложении." }
-        require(File(target, "conf/model.conf").isFile) { "Модель повреждена." }
-        ready.writeText("ready")
-        return target.absolutePath
-    }
-
-    private fun copyAssetDirectory(assetPath: String, destination: File) {
-        val entries = assets.list(assetPath) ?: emptyArray()
-        require(entries.isNotEmpty()) { "Файлы модели отсутствуют." }
-        entries.forEach { entry ->
-            val childAsset = "$assetPath/$entry"
-            val childFile = File(destination, entry)
-            val children = assets.list(childAsset)
-            if (children != null && children.isNotEmpty()) {
-                require(childFile.mkdirs() || childFile.isDirectory) { "Ошибка распаковки модели." }
-                copyAssetDirectory(childAsset, childFile)
-            } else {
-                assets.open(childAsset).use { input ->
-                    childFile.outputStream().buffered().use { output -> input.copyTo(output) }
-                }
-            }
-        }
-    }
-
-    private fun decodeAudio(uri: Uri, recognizer: Recognizer): String {
+    private fun decodeToWav(audio: File): File {
+        val wavFile = File.createTempFile("mono-lyrics-", ".wav", cacheDir)
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
+
         try {
-            extractor.setDataSource(this, uri, null)
+            extractor.setDataSource(audio.absolutePath)
             val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
-                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)
+                    ?.startsWith("audio/") == true
             } ?: throw IllegalArgumentException("В файле нет аудиодорожки.")
             extractor.selectTrack(trackIndex)
+
             val inputFormat = extractor.getTrackFormat(trackIndex)
             val mime = inputFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Неизвестный формат аудио.")
@@ -303,25 +287,51 @@ class TranscriptionActivity : Activity() {
                 mime.equals("audio/mp3", ignoreCase = true)) {
                 "Этот файл не распознан как MP3."
             }
-            val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION))
-                inputFormat.getLong(MediaFormat.KEY_DURATION) else -1L
-            require(durationUs <= MAX_DURATION_US || durationUs < 0L) {
-                "Длительность MP3 превышает 3 часа."
+
+            val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                inputFormat.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                -1L
             }
+            require(durationUs < 0L || durationUs <= MAX_DURATION_US) {
+                "Длительность трека превышает 3 часа."
+            }
+
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
+
+            val output = BufferedOutputStream(FileOutputStream(wavFile))
+            output.write(ByteArray(44))
+            val chunk = ByteArray(8192)
+            var chunkSize = 0
+            var dataBytes = 0L
+
+            fun flushChunk() {
+                if (chunkSize > 0) {
+                    output.write(chunk, 0, chunkSize)
+                    dataBytes += chunkSize.toLong()
+                    chunkSize = 0
+                }
+            }
+
+            fun emitSample(sample: Float) {
+                val pcm = (sample.coerceIn(-1f, 1f) * 32767f).toInt()
+                chunk[chunkSize++] = (pcm and 0xFF).toByte()
+                chunk[chunkSize++] = ((pcm shr 8) and 0xFF).toByte()
+                if (chunkSize >= chunk.size - 1) flushChunk()
+            }
 
             val info = MediaCodec.BufferInfo()
             var inputEnded = false
             var outputEnded = false
             var outputFormat = inputFormat
-            var phase = 0
+            var inputFrameIndex = 0L
+            var nextOutputPosition = 0.0
+            var previousSample: Float? = null
             var encodedBytes = 0L
-            val samples = ArrayList<Short>(4096)
-            val recognizedText = StringBuilder()
 
-            while (!outputEnded && !cancelled && !Thread.currentThread().isInterrupted) {
+            while (!outputEnded) {
                 if (!inputEnded) {
                     val inputIndex = decoder.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -330,11 +340,16 @@ class TranscriptionActivity : Activity() {
                         inputBuffer.clear()
                         val size = extractor.readSampleData(inputBuffer, 0)
                         if (size < 0) {
-                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            decoder.queueInputBuffer(
+                                inputIndex, 0, 0, 0L,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
                             inputEnded = true
                         } else {
                             encodedBytes += size.toLong()
-                            require(encodedBytes <= MAX_AUDIO_BYTES) { "Файл больше 300 МБ." }
+                            require(encodedBytes <= MAX_AUDIO_BYTES) {
+                                "Размер аудио превышает 300 МБ."
+                            }
                             decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
                             extractor.advance()
                         }
@@ -348,68 +363,117 @@ class TranscriptionActivity : Activity() {
                         if (info.size > 0) {
                             val sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            val pcmEncoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
-                                outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else 2
+                            val pcmEncoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            } else {
+                                2
+                            }
                             require(pcmEncoding == 2 || pcmEncoding == 4) {
                                 "Неподдерживаемый формат PCM."
                             }
-                            val bytesPerSample = if (pcmEncoding == 4) 4 else 2
                             require(sampleRate in 8_000..192_000 && channels in 1..8) {
                                 "Неподдерживаемые параметры аудио."
                             }
+
+                            val bytesPerSample = if (pcmEncoding == 4) 4 else 2
                             val buffer = decoder.getOutputBuffer(outputIndex)
                                 ?: throw IllegalStateException("Ошибка чтения аудио.")
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             buffer.order(ByteOrder.nativeOrder())
+
+                            val step = sampleRate.toDouble() / SAMPLE_RATE.toDouble()
                             while (buffer.remaining() >= channels * bytesPerSample) {
-                                var sum = 0
+                                var sum = 0f
                                 repeat(channels) {
-                                    val sample = if (pcmEncoding == 4) {
-                                        (buffer.float.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt()
+                                    val value = if (pcmEncoding == 4) {
+                                        buffer.float
                                     } else {
-                                        buffer.short.toInt()
+                                        buffer.short.toFloat() / 32768f
                                     }
-                                    sum += sample
+                                    sum += value
                                 }
-                                val mono = (sum / channels).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                                phase += SAMPLE_RATE
-                                while (phase >= sampleRate) {
-                                    samples.add(mono)
-                                    phase -= sampleRate
+                                val currentSample = sum / channels
+                                val previous = previousSample
+                                if (previous == null) {
+                                    emitSample(currentSample)
+                                    nextOutputPosition = step
+                                } else {
+                                    while (nextOutputPosition <= inputFrameIndex.toDouble()) {
+                                        val fraction = (nextOutputPosition - (inputFrameIndex - 1L))
+                                            .coerceIn(0.0, 1.0).toFloat()
+                                        emitSample(previous + (currentSample - previous) * fraction)
+                                        nextOutputPosition += step
+                                    }
                                 }
-                            }
-                            if (samples.isNotEmpty()) {
-                                val pcm = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-                                samples.forEach { pcm.putShort(it) }
-                                val bytes = pcm.array()
-                                if (recognizer.acceptWaveForm(bytes, bytes.size)) {
-                                    val segment = JSONObject(recognizer.result).optString("text").trim()
-                                    if (segment.isNotBlank()) recognizedText.append(segment).append(' ')
-                                }
-                                samples.clear()
+                                previousSample = currentSample
+                                inputFrameIndex += 1L
                             }
                         }
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputEnded = true
+
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                            outputEnded = true
+                        }
                         decoder.releaseOutputBuffer(outputIndex, false)
                     }
                 }
             }
-            if (cancelled || Thread.currentThread().isInterrupted) throw InterruptedException("Распознавание отменено.")
-            val finalSegment = JSONObject(recognizer.finalResult).optString("text").trim()
-            if (finalSegment.isNotBlank()) recognizedText.append(finalSegment)
-            return recognizedText.toString()
+
+            flushChunk()
+            output.flush()
+            output.close()
+            writeWavHeader(wavFile, dataBytes)
+            require(dataBytes > 0L) { "Не удалось декодировать аудио." }
+            return wavFile
+        } catch (error: Exception) {
+            wavFile.delete()
+            throw error
         } finally {
-            try { decoder?.stop() } catch (_: Exception) { }
+            try {
+                decoder?.stop()
+            } catch (_: Exception) {
+            }
             decoder?.release()
             extractor.release()
         }
     }
 
+    private fun writeWavHeader(file: File, dataSize: Long) {
+        require(dataSize <= Int.MAX_VALUE - 36L) { "Слишком длинный аудиофайл." }
+        RandomAccessFile(file, "rw").use { wav ->
+            wav.seek(0)
+            wav.writeBytes("RIFF")
+            writeLittleEndianInt(wav, (36L + dataSize).toInt())
+            wav.writeBytes("WAVE")
+            wav.writeBytes("fmt ")
+            writeLittleEndianInt(wav, 16)
+            writeLittleEndianShort(wav, 1)
+            writeLittleEndianShort(wav, 1)
+            writeLittleEndianInt(wav, SAMPLE_RATE)
+            writeLittleEndianInt(wav, SAMPLE_RATE * 2)
+            writeLittleEndianShort(wav, 2)
+            writeLittleEndianShort(wav, 16)
+            wav.writeBytes("data")
+            writeLittleEndianInt(wav, dataSize.toInt())
+        }
+    }
+
+    private fun writeLittleEndianInt(output: RandomAccessFile, value: Int) {
+        output.write(value and 0xFF)
+        output.write((value shr 8) and 0xFF)
+        output.write((value shr 16) and 0xFF)
+        output.write((value shr 24) and 0xFF)
+    }
+
+    private fun writeLittleEndianShort(output: RandomAccessFile, value: Int) {
+        output.write(value and 0xFF)
+        output.write((value shr 8) and 0xFF)
+    }
+
     private fun copyTranscript() {
         if (transcript.isBlank()) return
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("MONO NODE transcript", transcript))
+        clipboard.setPrimaryClip(ClipData.newPlainText("MONO NODE lyrics", transcript))
         status.text = "Текст скопирован."
     }
 
@@ -418,13 +482,26 @@ class TranscriptionActivity : Activity() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "text/plain"
-            putExtra(Intent.EXTRA_TITLE, "mono-transcript.txt")
+            putExtra(Intent.EXTRA_TITLE, "mono-lyrics.txt")
         }
         startActivityForResult(intent, SAVE_TEXT)
     }
 
+    @Deprecated("Handled for compatibility with the system document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SAVE_TEXT || resultCode != RESULT_OK || data?.data == null) return
+        try {
+            contentResolver.openOutputStream(data.data!!)?.bufferedWriter(Charsets.UTF_8)?.use {
+                it.write(transcript)
+            } ?: throw IllegalStateException("Не удалось открыть файл.")
+            status.text = "Текст сохранён."
+        } catch (error: Exception) {
+            status.text = error.message ?: "Не удалось сохранить файл."
+        }
+    }
+
     override fun onDestroy() {
-        cancelled = true
         worker.shutdownNow()
         super.onDestroy()
     }
