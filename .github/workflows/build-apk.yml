@@ -27,8 +27,8 @@ jobs:
           gradle-version: "8.11.1"
       - name: Set up Android NDK and CMake
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager --install "ndk;27.0.12077973" "cmake;3.22.1"
+          yes | /usr/local/lib/android/sdk/cmdline-tools/16.0/bin/sdkmanager --licenses
+          /usr/local/lib/android/sdk/cmdline-tools/16.0/bin/sdkmanager --install "ndk;27.0.12077973" "cmake;3.22.1"
       - name: Download offline Whisper Tiny model
         run: |
           mkdir -p node/src/main/assets
