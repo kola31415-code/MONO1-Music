@@ -25,6 +25,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
 class MainActivity : Activity() {
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
     private var currentIndex = -1
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
-    private val metadataCache = mutableMapOf<String, Mp3Metadata>()
+    private val metadataCache = ConcurrentHashMap<String, Mp3Metadata>()
     private var editDialog: AlertDialog? = null
     private var editTitleField: EditText? = null
     private var editArtistField: EditText? = null
@@ -336,13 +337,14 @@ class MainActivity : Activity() {
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
         renderLibrary()
+        val snapshot = tracks
         Thread {
-            tracks.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
+            snapshot.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
                 if (!metadataCache.containsKey(file.absolutePath)) {
                     metadataCache[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
                 }
             }
-            runOnUiThread { if (!isFinishing) renderLibrary() }
+            runOnUiThread { if (!isFinishing && !isDestroyed) renderLibrary() }
         }.start()
     }
 
