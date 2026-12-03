@@ -1,6 +1,6 @@
 # MONO NODE
 
-An independently installable offline music player with smartwatch media controls (version 1.3).
+An independently installable offline music player with smartwatch media controls (version 1.4).
 
 ## What it does
 
@@ -9,6 +9,16 @@ An independently installable offline music player with smartwatch media controls
 - Supports standard play/pause, previous-track and next-track media commands, including legacy platform skip actions used by some watch controllers.
 - Lets compatible Wear OS watches and Bluetooth media remotes control playback through Android's system media controls.
 - Keeps imported audio and crash diagnostics in this app's private storage.
+
+## Offline lyrics recognition
+
+- MP3 files can be transcribed locally with the multilingual Whisper Tiny model.
+- The model is included in APK builds and copied into app-private storage on first use; the app does not download it.
+- Russian and English are supported through automatic language detection.
+- The recognized lyrics appear in the MP3 editor and can be reviewed and saved to the MP3 tags.
+- Singing, instrumental accompaniment, effects and rap may reduce recognition accuracy. Recognition is limited to 20 minutes per track.
+
+The APK is larger because it contains the speech-recognition model and native libraries.
 
 ## Smartwatch setup
 
