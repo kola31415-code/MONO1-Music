@@ -12,6 +12,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -188,6 +189,22 @@ class TranscriptionActivity : Activity() {
     }
 
     private fun transcribe(uri: Uri) {
+        try {
+            val details = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            details?.use {
+                if (it.moveToFirst()) {
+                    val name = it.getString(0).orEmpty()
+                    val size = if (it.isNull(1)) -1L else it.getLong(1)
+                    require(name.endsWith(".mp3", ignoreCase = true) || contentResolver.getType(uri)?.startsWith("audio/") == true) {
+                        "Выбери MP3-файл."
+                    }
+                    require(size <= MAX_AUDIO_BYTES || size < 0L) { "Файл больше 300 МБ." }
+                }
+            }
+        } catch (error: Exception) {
+            status.text = error.message ?: "Не удалось открыть файл."
+            return
+        }
         selectButton.isEnabled = false
         copyButton.isEnabled = false
         saveButton.isEnabled = false
@@ -286,6 +303,7 @@ class TranscriptionActivity : Activity() {
                     if (inputIndex >= 0) {
                         val inputBuffer = decoder.getInputBuffer(inputIndex)
                             ?: throw IllegalStateException("Ошибка аудиодекодера.")
+                        inputBuffer.clear()
                         val size = extractor.readSampleData(inputBuffer, 0)
                         if (size < 0) {
                             decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -338,8 +356,6 @@ class TranscriptionActivity : Activity() {
                     }
                 }
             }
-            val trailing = JSONObject(recognizer.finalResult).optString("text")
-            if (trailing.isNotBlank()) transcript = trailing
         } finally {
             try { decoder?.stop() } catch (_: Exception) { }
             decoder?.release()
