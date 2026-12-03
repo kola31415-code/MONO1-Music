@@ -202,8 +202,8 @@ class MainActivity : Activity() {
             topMargin = dp(14)
         })
 
-        val transcriptionButton = control("АУДИО → ТЕКСТ", 50) {
-            startActivity(Intent(this, TranscriptionActivity::class.java))
+        val transcriptionButton = control("ТЕКСТ ТЕКУЩЕЙ ПЕСНИ", 50) {
+            openCurrentTrackLyrics()
         }.apply {
             textSize = 11f
             setTextColor(WHITE)
@@ -605,6 +605,19 @@ class MainActivity : Activity() {
             output.delete()
             throw e
         } finally { raw.delete() }
+    }
+
+    private fun openCurrentTrackLyrics() {
+        val activeIndex = player?.currentMediaItemIndex?.takeIf { it in tracks.indices } ?: currentIndex
+        val file = tracks.getOrNull(activeIndex)
+        if (file == null) {
+            status.text = "Сначала выбери песню в медиатеке"
+            return
+        }
+        startActivity(
+            Intent(this, TranscriptionActivity::class.java)
+                .putExtra(TranscriptionActivity.EXTRA_AUDIO_PATH, file.absolutePath)
+        )
     }
 
     private fun playTrack(index: Int) {
