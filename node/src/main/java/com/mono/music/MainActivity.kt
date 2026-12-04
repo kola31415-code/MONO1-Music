@@ -102,7 +102,6 @@ class MainActivity : Activity() {
                         updateNowPlaying()
                         savePlaybackState()
                     }
-                    override fun onPlaybackStateChanged(playbackState: Int) = savePlaybackState()
                     override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayButton(); updateProgress() }
                     override fun onPlaybackStateChanged(playbackState: Int) { savePlaybackState(); updateProgress() }
                     override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = updateProgress()
