@@ -11,6 +11,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
@@ -18,6 +20,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -49,6 +52,16 @@ class MainActivity : Activity() {
     private lateinit var trackArtist: TextView
     private lateinit var coverArt: ImageView
     private lateinit var status: TextView
+    private lateinit var timeLabel: TextView
+    private lateinit var seekBar: SeekBar
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private var userSeeking = false
+    private val progressUpdater = object : Runnable {
+        override fun run() {
+            updateProgress()
+            if (!isFinishing && !isDestroyed) progressHandler.postDelayed(this, 500L)
+        }
+    }
     private lateinit var playButton: TextView
     private lateinit var library: LinearLayout
     private lateinit var countLabel: TextView
@@ -90,7 +103,10 @@ class MainActivity : Activity() {
                         savePlaybackState()
                     }
                     override fun onPlaybackStateChanged(playbackState: Int) = savePlaybackState()
-                    override fun onIsPlayingChanged(isPlaying: Boolean) = updatePlayButton()
+                    override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayButton(); updateProgress() }
+                    override fun onPlaybackStateChanged(playbackState: Int) { savePlaybackState(); updateProgress() }
+                    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = updateProgress()
+                    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = updateProgress()
                 })
                 shuffleEnabled = preferences.getBoolean("shuffle", false)
                 repeatMode = preferences.getInt("repeat", Player.REPEAT_MODE_OFF)
@@ -147,6 +163,33 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         card.addView(status)
+        timeLabel = label("00:00 / --:--", 10f, MUTED, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(2))
+        }
+        card.addView(timeLabel)
+        seekBar = SeekBar(this).apply {
+            max = 1000
+            progress = 0
+            isEnabled = false
+            contentDescription = "Позиция воспроизведения"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar?) { userSeeking = true }
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) updateTimeText(progress)
+                }
+                override fun onStopTrackingTouch(bar: SeekBar?) {
+                    val active = player
+                    val duration = active?.duration ?: androidx.media3.common.C.TIME_UNSET
+                    if (active != null && duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
+                        active.seekTo((duration * (bar?.progress ?: 0) / 1000L).coerceIn(0L, duration))
+                    }
+                    userSeeking = false
+                    updateProgress()
+                }
+            })
+        }
+        card.addView(seekBar, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(2) })
         content.addView(card)
 
         val controls = LinearLayout(this).apply {
@@ -591,6 +634,7 @@ class MainActivity : Activity() {
         active.play()
         updateNowPlaying()
         updatePlayButton()
+        updateProgress()
         savePlaybackState()
     }
 
@@ -614,6 +658,39 @@ class MainActivity : Activity() {
                 library.getChildAt(index).background =
                     rounded(if (index == currentIndex) ACTIVE else PANEL, 16)
             }
+        }
+    }
+
+
+    private fun formatTime(milliseconds: Long): String {
+        if (milliseconds < 0L || milliseconds == androidx.media3.common.C.TIME_UNSET) return "--:--"
+        val totalSeconds = milliseconds / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(java.util.Locale.ROOT, "%02d:%02d", minutes, seconds)
+    }
+
+    private fun updateTimeText(progress: Int? = null) {
+        if (!::timeLabel.isInitialized) return
+        val active = player
+        val duration = active?.duration ?: androidx.media3.common.C.TIME_UNSET
+        val position = if (progress != null && duration > 0L && duration != androidx.media3.common.C.TIME_UNSET)
+            duration * progress / 1000L else active?.currentPosition ?: 0L
+        timeLabel.text = "${formatTime(position)} / ${formatTime(duration)}"
+    }
+
+    private fun updateProgress() {
+        if (!::seekBar.isInitialized) return
+        val active = player
+        val duration = active?.duration ?: androidx.media3.common.C.TIME_UNSET
+        val validDuration = duration > 0L && duration != androidx.media3.common.C.TIME_UNSET
+        seekBar.isEnabled = validDuration
+        if (!userSeeking) {
+            val position = active?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            seekBar.progress = if (validDuration) ((position.coerceAtMost(duration) * 1000L) / duration).toInt() else 0
+            updateTimeText()
         }
     }
 
@@ -711,7 +788,14 @@ class MainActivity : Activity() {
             .build()
     }
 
+    override fun onResume() {
+        super.onResume()
+        progressHandler.removeCallbacks(progressUpdater)
+        progressHandler.post(progressUpdater)
+    }
+
     override fun onPause() {
+        progressHandler.removeCallbacks(progressUpdater)
         savePlaybackState()
         super.onPause()
     }
@@ -721,6 +805,7 @@ class MainActivity : Activity() {
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         player = null
+        progressHandler.removeCallbacks(progressUpdater)
         super.onDestroy()
     }
 }
