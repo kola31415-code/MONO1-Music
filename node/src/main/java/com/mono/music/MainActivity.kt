@@ -109,28 +109,9 @@ class MainActivity : Activity() {
     private fun buildInterface() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(30))
+            setPadding(dp(20), dp(12), dp(20), dp(30))
             setBackgroundColor(BG)
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("M O N O  N O D E", 23f, WHITE, true))
-        brand.addView(label("OFFLINE AUDIO", 9f, MUTED, false))
-        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("OFFLINE", 9f, WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(ACTIVE, 30)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-        })
-        content.addView(header, LinearLayout.LayoutParams(-1, dp(54)))
-
-        content.addView(label("ТВОЯ МУЗЫКА", 11f, MUTED, true).apply {
-            letterSpacing = 0.18f
-            setPadding(0, dp(26), 0, dp(12))
-        })
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
