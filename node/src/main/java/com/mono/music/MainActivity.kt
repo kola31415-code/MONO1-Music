@@ -341,6 +341,7 @@ class MainActivity : Activity() {
 
     private fun importTrack(uri: Uri): Boolean {
         var output: File? = null
+        var temporary: File? = null
         return try {
             val mime = contentResolver.getType(uri)
             if (mime != null && !mime.startsWith("audio/")) return false
@@ -359,29 +360,47 @@ class MainActivity : Activity() {
             while (candidate.exists()) {
                 candidate = File(folder, "${System.currentTimeMillis()}_${suffix++}_$safeName")
             }
-            output = candidate
 
+            // Keep incomplete copies out of the visible music library.
+            temporary = File.createTempFile("mono-import-", ".part", folder)
+            var total = 0L
             contentResolver.openInputStream(uri)?.use { input ->
-                candidate.outputStream().buffered().use { out ->
+                temporary.outputStream().buffered().use { out ->
                     val buffer = ByteArray(32 * 1024)
-                    var total = 0L
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         total += read
-                        if (total > MAX_TRACK_BYTES || total > remainingBytes) throw IllegalArgumentException("too_large")
+                        if (total > MAX_TRACK_BYTES || total > remainingBytes) {
+                            throw IllegalArgumentException("too_large")
+                        }
                         out.write(buffer, 0, read)
                     }
                 }
             } ?: throw IllegalStateException("unreadable")
-            if (candidate.length() <= 0L) throw IllegalStateException("empty_file")
+            if (total <= 0L || temporary.length() != total) {
+                throw IllegalArgumentException("empty_or_incomplete_file")
+            }
+
+            try {
+                java.nio.file.Files.move(
+                    temporary.toPath(),
+                    candidate.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(temporary.toPath(), candidate.toPath())
+            }
+            output = candidate
+            temporary = null
             true
         } catch (_: Exception) {
             output?.delete()
             false
+        } finally {
+            temporary?.delete()
         }
     }
-
     private fun queryDisplayName(uri: Uri): String? {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) return it.getString(0)
