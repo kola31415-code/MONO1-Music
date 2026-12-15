@@ -362,10 +362,11 @@ class MainActivity : Activity() {
             }
 
             // Keep incomplete copies out of the visible music library.
-            temporary = File.createTempFile("mono-import-", ".part", folder)
+            val tempFile = File.createTempFile("mono-import-", ".part", folder)
+            temporary = tempFile
             var total = 0L
             contentResolver.openInputStream(uri)?.use { input ->
-                temporary.outputStream().buffered().use { out ->
+                tempFile.outputStream().buffered().use { out ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
                         val read = input.read(buffer)
@@ -378,19 +379,20 @@ class MainActivity : Activity() {
                     }
                 }
             } ?: throw IllegalStateException("unreadable")
-            if (total <= 0L || temporary.length() != total) {
+            if (total <= 0L || tempFile.length() != total) {
                 throw IllegalArgumentException("empty_or_incomplete_file")
             }
 
             try {
                 java.nio.file.Files.move(
-                    temporary.toPath(),
+                    tempFile.toPath(),
                     candidate.toPath(),
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE
                 )
             } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(temporary.toPath(), candidate.toPath())
+                java.nio.file.Files.move(tempFile.toPath(), candidate.toPath())
             }
+            temporary = null
             output = candidate
             temporary = null
             true
