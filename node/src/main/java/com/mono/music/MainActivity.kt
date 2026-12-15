@@ -412,8 +412,17 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
+        // A process kill can bypass importTrack's finally block. Remove only our
+        // uniquely named incomplete import files before exposing the library.
+        folder.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("mono-import-") && it.extension == "part" }
+            ?.forEach { it.delete() }
         tracks = folder.listFiles()
-            ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
+            ?.filter {
+                it.isFile && it.length() > 0L &&
+                    !it.name.startsWith("mono-import-") &&
+                    it.parentFile?.canonicalFile == folder.canonicalFile
+            }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
         renderLibrary()
