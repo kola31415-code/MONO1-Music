@@ -124,6 +124,8 @@ class MainActivity : Activity() {
                 restoreLastTrack(controller)
                 status.text = if (tracks.isEmpty()) "Добавьте музыку с устройства" else "Плеер готов"
                 updatePlayButton()
+                updateProgress()
+                scheduleProgressUpdates()
             } catch (_: Exception) {
                 status.text = "Не удалось запустить плеер"
             }
