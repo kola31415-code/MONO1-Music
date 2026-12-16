@@ -1,6 +1,7 @@
 package com.mono.music
 
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -14,7 +15,20 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val audioPlayer = ExoPlayer.Builder(this).build()
+        val audioPlayer = ExoPlayer.Builder(this).build().apply {
+            // Prefer hardware audio offload when this device and format support it.
+            // Keep gapless transitions as a requirement; unsupported devices fall back
+            // to the normal ExoPlayer audio path without blocking playback.
+            val offloadPreferences = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                .setAudioOffloadMode(
+                    TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                )
+                .setIsGaplessSupportRequired(true)
+                .build()
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setAudioOffloadPreferences(offloadPreferences)
+                .build()
+        }
         val callback = object : MediaSession.Callback {
             override fun onConnectAsync(
                 session: MediaSession,

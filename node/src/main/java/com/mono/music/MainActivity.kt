@@ -56,10 +56,19 @@ class MainActivity : Activity() {
     private lateinit var seekBar: SeekBar
     private val progressHandler = Handler(Looper.getMainLooper())
     private var userSeeking = false
+    private var activityResumed = false
     private val progressUpdater = object : Runnable {
         override fun run() {
+            if (!activityResumed || player?.isPlaying != true) return
             updateProgress()
-            if (!isFinishing && !isDestroyed) progressHandler.postDelayed(this, 500L)
+            progressHandler.postDelayed(this, 1_000L)
+        }
+    }
+
+    private fun scheduleProgressUpdates() {
+        progressHandler.removeCallbacks(progressUpdater)
+        if (activityResumed && player?.isPlaying == true) {
+            progressHandler.postDelayed(progressUpdater, 1_000L)
         }
     }
     private lateinit var playButton: TextView
@@ -102,7 +111,7 @@ class MainActivity : Activity() {
                         updateNowPlaying()
                         savePlaybackState()
                     }
-                    override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayButton(); updateProgress() }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayButton(); updateProgress(); scheduleProgressUpdates() }
                     override fun onPlaybackStateChanged(playbackState: Int) { savePlaybackState(); updateProgress() }
                     override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = updateProgress()
                     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = updateProgress()
@@ -115,6 +124,8 @@ class MainActivity : Activity() {
                 restoreLastTrack(controller)
                 status.text = if (tracks.isEmpty()) "Добавьте музыку с устройства" else "Плеер готов"
                 updatePlayButton()
+                updateProgress()
+                scheduleProgressUpdates()
             } catch (_: Exception) {
                 status.text = "Не удалось запустить плеер"
             }
@@ -819,11 +830,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        progressHandler.removeCallbacks(progressUpdater)
-        progressHandler.post(progressUpdater)
+        activityResumed = true
+        updateProgress()
+        scheduleProgressUpdates()
     }
 
     override fun onPause() {
+        activityResumed = false
         progressHandler.removeCallbacks(progressUpdater)
         savePlaybackState()
         super.onPause()
