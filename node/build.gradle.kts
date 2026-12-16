@@ -27,4 +27,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
+    implementation("com.squareup.okio:okio:1.17.6")
 }
