@@ -74,6 +74,8 @@ class MainActivity : Activity() {
     private lateinit var playButton: TextView
     private lateinit var library: LinearLayout
     private lateinit var countLabel: TextView
+    private lateinit var searchField: EditText
+    private var searchQuery = ""
     private lateinit var shuffleButton: TextView
     private lateinit var repeatButton: TextView
     private var tracks: List<File> = emptyList()
@@ -245,6 +247,27 @@ class MainActivity : Activity() {
         countLabel = label("0 ТРЕКОВ", 10f, MUTED, true)
         section.addView(countLabel)
         content.addView(section)
+        searchField = EditText(this).apply {
+            hint = "Поиск по названию, исполнителю или файлу"
+            setSingleLine(true)
+            setTextColor(WHITE)
+            setHintTextColor(MUTED)
+            textSize = 14f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            background = rounded(PANEL, 14)
+            setPadding(dp(14), 0, dp(14), 0)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    searchQuery = s?.toString()?.trim().orEmpty()
+                    renderLibrary()
+                }
+            })
+        }
+        content.addView(searchField, LinearLayout.LayoutParams(-1, dp(50)).apply {
+            bottomMargin = dp(12)
+        })
         library = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(library)
         content.addView(label("ФАЙЛЫ ОСТАЮТСЯ НА УСТРОЙСТВЕ", 9f, MUTED, false).apply {
@@ -471,8 +494,34 @@ class MainActivity : Activity() {
             return
         }
 
-        tracks.forEachIndexed { index, file ->
+        val query = searchQuery.trim()
+        val visibleTracks = tracks.withIndex().filter { indexed ->
+            val file = indexed.value
+            val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
+            query.isBlank() ||
+                displayName(file).contains(query, ignoreCase = true) ||
+                artist.contains(query, ignoreCase = true) ||
+                file.name.contains(query, ignoreCase = true)
+        }
+        countLabel.text = if (query.isBlank()) {
+            "${tracks.size} ТРЕКОВ"
+        } else {
+            "${visibleTracks.size} / ${tracks.size} ТРЕКОВ"
+        }
+        if (visibleTracks.isEmpty()) {
+            library.addView(label("НИЧЕГО НЕ НАЙДЕНО", 11f, MUTED, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(26), dp(16), dp(26))
+                background = rounded(PANEL, 18)
+            })
+            return
+        }
+
+        visibleTracks.forEach { indexed ->
+            val index = indexed.index
+            val file = indexed.value
             val row = LinearLayout(this).apply {
+                tag = index
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -694,9 +743,12 @@ class MainActivity : Activity() {
             coverArt.setImageDrawable(roundedPlaceholder())
         }
         if (::library.isInitialized) {
-            for (index in 0 until library.childCount) {
-                library.getChildAt(index).background =
-                    rounded(if (index == currentIndex) ACTIVE else PANEL, 16)
+            for (childIndex in 0 until library.childCount) {
+                val row = library.getChildAt(childIndex)
+                row.background = rounded(
+                    if ((row.tag as? Int) == currentIndex) ACTIVE else PANEL,
+                    16
+                )
             }
         }
     }
