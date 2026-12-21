@@ -558,7 +558,8 @@ class MainActivity : Activity() {
 
     private fun displayName(file: File): String {
         val tagged = metadataCache[file.absolutePath]?.title.orEmpty()
-        return tagged.ifBlank { file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name) }
+        return preferences.getString("display_name:" + file.name, null)?.takeIf { it.isNotBlank() }
+            ?: tagged.ifBlank { file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name) }
     }
 
     private fun showEditDialog(file: File) {
@@ -603,6 +604,8 @@ class MainActivity : Activity() {
                             return@setOnClickListener
                         }
                         metadataCache.remove(file.absolutePath)?.let { metadataCache[target.absolutePath] = it }
+                        preferences.edit().remove("display_name:" + file.name)
+                            .putString("display_name:" + target.name, name).apply()
                         resetQueueAfterFileChange(file, target)
                         dialog.dismiss()
                         status.text = "Файл переименован"
@@ -618,6 +621,7 @@ class MainActivity : Activity() {
             return
         }
         metadataCache.remove(file.absolutePath)
+        preferences.edit().remove("display_name:" + file.name).apply()
         resetQueueAfterFileChange(file, null)
         status.text = "Трек удалён из приложения"
     }
@@ -719,6 +723,7 @@ class MainActivity : Activity() {
                                 if (selectedCover != null) coverFile = prepareCover(selectedCover)
                                 Mp3TagEditor.write(file, title, artist, lyrics, coverFile)
                                 metadataCache[file.absolutePath] = Mp3TagEditor.read(file)
+                                preferences.edit().remove("display_name:" + file.name).apply()
                                 runOnUiThread {
                                     if (!isFinishing) {
                                         status.text = "Теги MP3 успешно обновлены"
