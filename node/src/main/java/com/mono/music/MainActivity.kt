@@ -562,6 +562,90 @@ class MainActivity : Activity() {
     }
 
     private fun showEditDialog(file: File) {
+        val actions = if (file.extension.equals("mp3", ignoreCase = true))
+            arrayOf("Редактировать теги", "Переименовать файл", "Удалить из приложения")
+        else arrayOf("Переименовать файл", "Удалить из приложения")
+        AlertDialog.Builder(this).setTitle("Действия с треком")
+            .setItems(actions) { _, which ->
+                when (actions[which]) {
+                    "Редактировать теги" -> showTagDialog(file)
+                    "Переименовать файл" -> showRenameDialog(file)
+                    else -> AlertDialog.Builder(this)
+                        .setTitle("Удалить трек?")
+                        .setMessage("Копия в приложении будет удалена. Исходный файл на устройстве останется.")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Удалить") { _, _ -> removeTrack(file) }.show()
+                }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun showRenameDialog(file: File) {
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            setText(file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name))
+            selectAll()
+        }
+        AlertDialog.Builder(this).setTitle("Переименовать файл").setView(input)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = input.text.toString().trim()
+                        if (name.isEmpty() || name.length > 100 || name.any { it == '/' || it == '\\' || it.code < 32 } || name == "." || name == "..") {
+                            input.error = "Недопустимое имя"
+                            return@setOnClickListener
+                        }
+                        val parent = file.parentFile ?: return@setOnClickListener
+                        val extension = file.extension
+                        val target = File(parent, "${System.currentTimeMillis()}_$name" + if (extension.isEmpty()) "" else ".$extension")
+                        if (!file.isFile || target.exists() || !file.renameTo(target)) {
+                            input.error = "Не удалось переименовать файл"
+                            return@setOnClickListener
+                        }
+                        metadataCache.remove(file.absolutePath)?.let { metadataCache[target.absolutePath] = it }
+                        resetQueueAfterFileChange(file, target)
+                        dialog.dismiss()
+                        status.text = "Файл переименован"
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun removeTrack(file: File) {
+        if (!file.isFile || !file.delete()) {
+            status.text = "Не удалось удалить файл"
+            return
+        }
+        metadataCache.remove(file.absolutePath)
+        resetQueueAfterFileChange(file, null)
+        status.text = "Трек удалён из приложения"
+    }
+
+    private fun resetQueueAfterFileChange(old: File, replacement: File?) {
+        val active = player
+        val selected = tracks.getOrNull(currentIndex)
+        val position = active?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val playing = active?.isPlaying == true
+        val next = if (selected?.absolutePath == old.absolutePath) replacement else selected
+        active?.stop()
+        active?.clearMediaItems()
+        currentIndex = -1
+        preferences.edit().remove("last_track").remove("last_position").apply()
+        refreshLibrary()
+        val index = tracks.indexOfFirst { it.absolutePath == next?.absolutePath }
+        if (active != null && index >= 0) {
+            currentIndex = index
+            active.setMediaItems(buildMediaItems(), index, if (selected?.absolutePath == old.absolutePath && replacement == null) 0L else position)
+            active.prepare()
+            if (playing) active.play() else active.pause()
+            savePlaybackState()
+        }
+        updateNowPlaying()
+        updatePlayButton()
+    }
+
+    private fun showTagDialog(file: File) {
         if (!file.extension.equals("mp3", ignoreCase = true)) {
             status.text = "Редактирование тегов доступно для MP3"
             return
