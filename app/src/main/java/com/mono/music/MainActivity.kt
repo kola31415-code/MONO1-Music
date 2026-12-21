@@ -480,15 +480,17 @@ class MainActivity : Activity() {
         active?.stop()
         active?.clearMediaItems()
         currentIndex = -1
-        preferences.edit().remove("last_track").remove("last_position").apply()
         refreshLibrary()
         val index = tracks.indexOfFirst { it.absolutePath == next?.absolutePath }
         if (active != null && index >= 0) {
             currentIndex = index
-            active.setMediaItems(buildMediaItems(), index, if (selected?.absolutePath == old.absolutePath && replacement == null) 0L else position)
+            active.setMediaItems(tracks.map { file ->
+                val meta = metadataCache[file.absolutePath]
+                MediaItem.Builder().setUri(Uri.fromFile(file))
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName(file)).setArtist(meta?.artist).setArtworkData(meta?.artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()).build()
+            }, index, if (selected?.absolutePath == old.absolutePath && replacement == null) 0L else position)
             active.prepare()
             if (playing) active.play() else active.pause()
-            savePlaybackState()
         }
         updateNowPlaying()
         updatePlayButton()
