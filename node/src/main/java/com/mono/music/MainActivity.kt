@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     private lateinit var library: LinearLayout
     private lateinit var countLabel: TextView
     private lateinit var searchField: EditText
+    private var importing = false
     private var searchQuery = ""
     private lateinit var shuffleButton: TextView
     private lateinit var repeatButton: TextView
@@ -98,6 +99,10 @@ class MainActivity : Activity() {
         window.navigationBarColor = BG
         window.decorView.systemUiVisibility = 0
         buildInterface()
+        val folder = File(filesDir, "music")
+        folder.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("mono-import-") && it.extension == "part" }
+            ?.forEach { it.delete() }
         refreshLibrary()
 
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
@@ -359,18 +364,32 @@ class MainActivity : Activity() {
             for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri)
         } ?: data.data?.let { selected.add(it) }
 
-        var imported = 0
-        var rejected = 0
-        selected.distinctBy { it.toString() }.forEach {
-            if (importTrack(it)) imported++ else rejected++
+        if (importing) {
+            status.text = "Импорт уже выполняется"
+            return
         }
-        refreshLibrary()
-        if (imported > 0 && tracks.isNotEmpty()) playTrack(0)
-        status.text = when {
-            imported > 0 && rejected == 0 -> "Добавлено файлов: $imported"
-            imported > 0 -> "Добавлено: $imported · пропущено: $rejected"
-            else -> "Не удалось добавить выбранные файлы"
-        }
+        importing = true
+        val files = selected.distinctBy { it.toString() }
+        status.text = "Добавление музыки…"
+        Thread {
+            var imported = 0
+            var rejected = 0
+            files.forEach {
+                if (importTrack(it)) imported++ else rejected++
+            }
+            runOnUiThread {
+                importing = false
+                if (!isFinishing && !isDestroyed) {
+                    refreshLibrary()
+                    if (imported > 0 && tracks.isNotEmpty() && player?.isPlaying != true) playTrack(0)
+                    status.text = when {
+                        imported > 0 && rejected == 0 -> "Добавлено файлов: $imported"
+                        imported > 0 -> "Добавлено: $imported · пропущено: $rejected"
+                        else -> "Не удалось добавить выбранные файлы"
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun importTrack(uri: Uri): Boolean {
@@ -446,11 +465,6 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
-        // A process kill can bypass importTrack's finally block. Remove only our
-        // uniquely named incomplete import files before exposing the library.
-        folder.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("mono-import-") && it.extension == "part" }
-            ?.forEach { it.delete() }
         tracks = folder.listFiles()
             ?.filter {
                 it.isFile && it.length() > 0L &&
