@@ -405,7 +405,10 @@ class MainActivity : Activity() {
         var temporary: File? = null
         return try {
             val mime = contentResolver.getType(uri)
-            if (mime != null && !mime.startsWith("audio/")) return false
+            if (mime != null && !mime.startsWith("audio/", ignoreCase = true) &&
+                !mime.equals("application/octet-stream", ignoreCase = true) &&
+                !mime.equals("application/ogg", ignoreCase = true) &&
+                !mime.equals("video/mp4", ignoreCase = true)) return false
             val name = queryDisplayName(uri) ?: return false
             val safeName = name.replace(Regex("[^A-Za-z0-9А-Яа-яЁё._ -]"), "_")
                 .trim().take(100).ifBlank { "audio_file" }
@@ -710,7 +713,7 @@ class MainActivity : Activity() {
     private fun showRenameDialog(file: File) {
         val input = EditText(this).apply {
             setSingleLine(true)
-            setText(file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name))
+            setText(displayName(file))
             selectAll()
         }
         AlertDialog.Builder(this).setTitle("Переименовать файл").setView(input)
