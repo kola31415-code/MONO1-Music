@@ -77,6 +77,8 @@ class MainActivity : Activity() {
     private lateinit var searchField: EditText
     private var importing = false
     private var searchQuery = ""
+    private var sortMode = 0
+    private var selectedPlaylist: String? = null
     private lateinit var shuffleButton: TextView
     private lateinit var repeatButton: TextView
     private var tracks: List<File> = emptyList()
@@ -98,6 +100,8 @@ class MainActivity : Activity() {
         window.statusBarColor = BG
         window.navigationBarColor = BG
         window.decorView.systemUiVisibility = 0
+        sortMode = preferences.getInt("sort_mode", 0).coerceIn(0, 2)
+        selectedPlaylist = preferences.getString("selected_playlist", null)
         buildInterface()
         val folder = File(filesDir, "music")
         folder.listFiles()
@@ -252,6 +256,10 @@ class MainActivity : Activity() {
         countLabel = label("0 ТРЕКОВ", 10f, MUTED, true)
         section.addView(countLabel)
         content.addView(section)
+        val libraryActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        libraryActions.addView(modeControl("СОРТИРОВКА") { showSortDialog() }, weightParams(1f, 46, 4))
+        libraryActions.addView(modeControl("ПЛЕЙЛИСТЫ") { showPlaylists() }, weightParams(1f, 46, 4))
+        content.addView(libraryActions)
         searchField = EditText(this).apply {
             hint = "Поиск по названию, исполнителю или файлу"
             setSingleLine(true)
@@ -509,15 +517,23 @@ class MainActivity : Activity() {
         }
 
         val query = searchQuery.trim()
+        val playlist = selectedPlaylist
+        val members = playlist?.let { playlistMembers(it) }
         val visibleTracks = tracks.withIndex().filter { indexed ->
             val file = indexed.value
             val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
-            query.isBlank() ||
+            (members == null || file.name in members) && (query.isBlank() ||
                 displayName(file).contains(query, ignoreCase = true) ||
                 artist.contains(query, ignoreCase = true) ||
-                file.name.contains(query, ignoreCase = true)
+                file.name.contains(query, ignoreCase = true))
+        }.let { entries ->
+            when (sortMode) {
+                1 -> entries.sortedBy { displayName(it.value).lowercase() }
+                2 -> entries.sortedWith(compareBy({ metadataCache[it.value.absolutePath]?.artist.orEmpty().lowercase() }, { displayName(it.value).lowercase() }))
+                else -> entries
+            }
         }
-        countLabel.text = if (query.isBlank()) {
+        countLabel.text = if (query.isBlank() && selectedPlaylist == null) {
             "${tracks.size} ТРЕКОВ"
         } else {
             "${visibleTracks.size} / ${tracks.size} ТРЕКОВ"
@@ -568,6 +584,90 @@ class MainActivity : Activity() {
             })
         }
         updateNowPlaying()
+    }
+
+    private fun showSortDialog() {
+        val labels = arrayOf("Недавно добавленные", "По названию", "По исполнителю")
+        AlertDialog.Builder(this).setTitle("Сортировка")
+            .setSingleChoiceItems(labels, sortMode) { dialog, which ->
+                sortMode = which
+                preferences.edit().putInt("sort_mode", which).apply()
+                renderLibrary()
+                dialog.dismiss()
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun playlistNames(): Set<String> =
+        preferences.getStringSet("playlists", emptySet())?.toSet() ?: emptySet()
+
+    private fun playlistMembers(name: String): Set<String> =
+        preferences.getStringSet("playlist:" + name, emptySet())?.toSet() ?: emptySet()
+
+    private fun showPlaylists() {
+        val names = playlistNames().sorted()
+        val labels = listOf("Все треки", "Создать плейлист") + names
+        AlertDialog.Builder(this).setTitle("Плейлисты")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> selectPlaylist(null)
+                    1 -> createPlaylist()
+                    else -> showPlaylistActions(names[which - 2])
+                }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun selectPlaylist(name: String?) {
+        selectedPlaylist = name
+        preferences.edit().putString("selected_playlist", name).apply()
+        renderLibrary()
+        status.text = if (name == null) "Все треки" else "Плейлист: " + name
+    }
+
+    private fun createPlaylist() {
+        val input = EditText(this).apply { hint = "Название"; setSingleLine(true) }
+        val dialog = AlertDialog.Builder(this).setTitle("Новый плейлист").setView(input)
+            .setNegativeButton("Отмена", null).setPositiveButton("Создать", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = input.text.toString().trim()
+                if (name.isBlank() || name.length > 60 || name in playlistNames()) {
+                    input.error = "Введите уникальное название до 60 символов"
+                } else {
+                    preferences.edit().putStringSet("playlists", playlistNames() + name).apply()
+                    dialog.dismiss()
+                    selectPlaylist(name)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showPlaylistActions(name: String) {
+        AlertDialog.Builder(this).setTitle(name)
+            .setItems(arrayOf("Открыть", "Выбрать треки", "Удалить плейлист")) { _, which ->
+                when (which) {
+                    0 -> selectPlaylist(name)
+                    1 -> {
+                        val files = tracks.toList()
+                        val members = playlistMembers(name)
+                        val checked = BooleanArray(files.size) { files[it].name in members }
+                        AlertDialog.Builder(this).setTitle("Треки плейлиста")
+                            .setMultiChoiceItems(files.map { displayName(it) }.toTypedArray(), checked) { _, index, value ->
+                                checked[index] = value
+                            }.setNegativeButton("Отмена", null).setPositiveButton("Сохранить") { _, _ ->
+                                val chosen = files.indices.filter { checked[it] }.map { files[it].name }.toSet()
+                                preferences.edit().putStringSet("playlist:" + name, chosen).apply()
+                                selectPlaylist(name)
+                            }.show()
+                    }
+                    2 -> AlertDialog.Builder(this).setMessage("Удалить плейлист? Файлы останутся.")
+                        .setNegativeButton("Отмена", null).setPositiveButton("Удалить") { _, _ ->
+                            preferences.edit().putStringSet("playlists", playlistNames() - name)
+                                .remove("playlist:" + name).apply()
+                            if (selectedPlaylist == name) selectPlaylist(null)
+                        }.show()
+                }
+            }.setNegativeButton("Отмена", null).show()
     }
 
     private fun displayName(file: File): String {
