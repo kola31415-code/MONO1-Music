@@ -597,6 +597,19 @@ class MainActivity : Activity() {
             }.setNegativeButton("Отмена", null).show()
     }
 
+    private fun updatePlaylistReferences(old: String, replacement: String?) {
+        val editor = preferences.edit()
+        for (name in playlistNames()) {
+            val members = playlistMembers(name)
+            if (old in members) {
+                val updated = (members - old).toMutableSet()
+                if (replacement != null) updated.add(replacement)
+                editor.putStringSet("playlist:" + name, updated)
+            }
+        }
+        editor.apply()
+    }
+
     private fun playlistNames(): Set<String> =
         preferences.getStringSet("playlists", emptySet())?.toSet() ?: emptySet()
 
@@ -718,6 +731,7 @@ class MainActivity : Activity() {
                             return@setOnClickListener
                         }
                         metadataCache.remove(file.absolutePath)?.let { metadataCache[target.absolutePath] = it }
+                        updatePlaylistReferences(file.name, target.name)
                         preferences.edit().remove("display_name:" + file.name)
                             .putString("display_name:" + target.name, name).apply()
                         resetQueueAfterFileChange(file, target)
@@ -735,6 +749,7 @@ class MainActivity : Activity() {
             return
         }
         metadataCache.remove(file.absolutePath)
+        updatePlaylistReferences(file.name, null)
         preferences.edit().remove("display_name:" + file.name).apply()
         resetQueueAfterFileChange(file, null)
         status.text = "Трек удалён из приложения"
