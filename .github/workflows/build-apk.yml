@@ -25,6 +25,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Restore generated MONO NODE icon
+        run: |
+          mkdir -p node/src/main/res/drawable-nodpi
+          base64 --decode node/icon-base64.txt > node/src/main/res/drawable-nodpi/generated_icon.webp
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload MONO Music APK
