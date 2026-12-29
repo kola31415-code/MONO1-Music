@@ -106,3 +106,22 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeWriteMetadata(
     let cover = match jstring_to_string(&mut env, &cover_path) { Ok(v) => v, Err(_) => return 0 };
     if write_metadata(&path, &title, &artist, &lyrics, &cover).is_ok() { 1 } else { 0 }
 }
+
+
+#[no_mangle]
+pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeReadArtwork(
+    mut env: JNIEnv, _object: JClass, path: JString,
+) -> jni::sys::jbyteArray {
+    let path = match jstring_to_string(&mut env, &path) { Ok(v) => v, Err(_) => return std::ptr::null_mut() };
+    let tag = match id3::no_tag_ok(Tag::read_from_path(&path)) {
+        Ok(Some(tag)) => tag,
+        Ok(None) => return std::ptr::null_mut(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let Some(picture) = tag.pictures().next() else { return std::ptr::null_mut(); };
+    let bytes: Vec<i8> = picture.data.iter().map(|byte| *byte as i8).collect();
+    match env.byte_array_from_slice(&bytes) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
