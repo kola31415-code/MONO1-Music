@@ -331,6 +331,23 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
+        val cachePreferences = getSharedPreferences("mono_library", MODE_PRIVATE)
+        val previousCache = cachePreferences.getString("metadata_index", "[]").orEmpty()
+        val index = RustMusicCore.scanLibraryIndex(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES, previousCache)
+        if (index != null) {
+            tracks = index.tracks.map { it.file }
+            val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+            metadataCache.keys.retainAll(activePaths)
+            index.tracks.forEach { track ->
+                if (track.file.extension.equals("mp3", ignoreCase = true)) {
+                    metadataCache[track.file.absolutePath] = Mp3Metadata(track.title, track.artist)
+                }
+            }
+            cachePreferences.edit().putString("metadata_index", index.cacheJson).apply()
+            renderLibrary()
+            return
+        }
+
         tracks = RustMusicCore.scanLibrary(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES)
             ?: folder.listFiles()
                 ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
