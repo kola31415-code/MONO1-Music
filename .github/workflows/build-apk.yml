@@ -2,9 +2,9 @@ name: Build MONO Music and MONO NODE APKs
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "rust-core-migration" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "rust-core-migration" ]
   workflow_dispatch:
 
 permissions:
