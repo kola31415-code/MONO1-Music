@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
     private val metadataCache = mutableMapOf<String, Mp3Metadata>()
+    private var libraryRefreshToken = 0
     private var editDialog: AlertDialog? = null
     private var editTitleField: EditText? = null
     private var editArtistField: EditText? = null
@@ -331,39 +332,48 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
-        val cachePreferences = getSharedPreferences("mono_library", MODE_PRIVATE)
-        val previousCache = cachePreferences.getString("metadata_index", "[]").orEmpty()
-        val index = RustMusicCore.scanLibraryIndex(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES, previousCache)
-        if (index != null) {
-            tracks = index.tracks.map { it.file }
-            val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
-            metadataCache.keys.retainAll(activePaths)
-            index.tracks.forEach { track ->
-                if (track.file.extension.equals("mp3", ignoreCase = true)) {
-                    metadataCache[track.file.absolutePath] = Mp3Metadata(track.title, track.artist)
-                }
-            }
-            cachePreferences.edit().putString("metadata_index", index.cacheJson).apply()
-            renderLibrary()
-            return
-        }
-
-        tracks = RustMusicCore.scanLibrary(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES)
-            ?: folder.listFiles()
-                ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
-                ?.sortedByDescending { it.lastModified() }
-                ?: emptyList()
-        renderLibrary()
+        val refreshToken = ++libraryRefreshToken
         Thread {
-            tracks.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
-                if (!metadataCache.containsKey(file.absolutePath)) {
-                    metadataCache[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            val cachePreferences = getSharedPreferences("mono_library", MODE_PRIVATE)
+            val previousCache = cachePreferences.getString("metadata_index", "[]").orEmpty()
+            val index = RustMusicCore.scanLibraryIndex(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES, previousCache)
+            if (index != null) {
+                runOnUiThread {
+                    if (isFinishing || refreshToken != libraryRefreshToken) return@runOnUiThread
+                    tracks = index.tracks.map { it.file }
+                    val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+                    metadataCache.keys.retainAll(activePaths)
+                    index.tracks.forEach { track ->
+                        if (track.file.extension.equals("mp3", ignoreCase = true)) {
+                            metadataCache[track.file.absolutePath] = Mp3Metadata(track.title, track.artist)
+                        }
+                    }
+                    cachePreferences.edit().putString("metadata_index", index.cacheJson).apply()
+                    renderLibrary()
                 }
+                return@Thread
             }
-            runOnUiThread { if (!isFinishing) renderLibrary() }
-        }.start()
-    }
 
+            val scanned = RustMusicCore.scanLibrary(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES)
+                ?: folder.listFiles()
+                    ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
+                    ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+            val loadedMetadata = HashMap<String, Mp3Metadata>()
+            scanned.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
+                loadedMetadata[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            }
+            runOnUiThread {
+                if (isFinishing || refreshToken != libraryRefreshToken) return@runOnUiThread
+                tracks = scanned
+                val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+                metadataCache.keys.retainAll(activePaths)
+                metadataCache.putAll(loadedMetadata)
+                renderLibrary()
+            }
+        }.start()
+        renderLibrary()
+    }
     private fun renderLibrary() {
         library.removeAllViews()
         countLabel.text = "${tracks.size} ТРЕКОВ"
