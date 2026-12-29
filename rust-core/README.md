@@ -19,3 +19,12 @@ ID3 title, artist, lyrics and front-cover metadata are read and written by the R
 
 
 The Rust core also scans the app's private local music directory, filters empty/non-regular files, sorts tracks by modification time, and enforces library count and aggregate-size limits. Android retains document-picker access and import into the app's private storage.
+
+
+For the app library, Rust can also build a metadata index containing each track's
+path, size, modification timestamp, title and artist. The Android app persists
+that compact index in its private SharedPreferences store and passes it back to
+Rust on the next refresh. Rust reuses cached tags only when both file size and
+modification timestamp match; otherwise it rereads the MP3 ID3 tags. The cache
+is bounded to 1 MB on input and the library scan remains bounded by track count
+and aggregate file size.
