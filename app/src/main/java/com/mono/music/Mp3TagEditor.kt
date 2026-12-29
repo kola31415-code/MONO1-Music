@@ -30,6 +30,9 @@ object Mp3TagEditor {
     fun write(file: File, title: String, artist: String, lyrics: String, coverFile: File?) {
         require(file.isFile && file.extension.equals("mp3", ignoreCase = true))
         require(file.length() in 1..(300L * 1024L * 1024L)) { "Недопустимый размер MP3" }
+        require(RustMusicCore.nativeValidateMetadata(title, artist, lyrics)) {
+            "Метаданные отклонены Rust core: превышен лимит или недопустимый символ"
+        }
         require(title.length <= 200 && artist.length <= 200 && lyrics.length <= 100_000) {
             "Слишком длинные метаданные"
         }
