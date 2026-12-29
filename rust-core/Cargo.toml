@@ -8,4 +8,4 @@ name = "mono_music_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-jni = "0.21"
+jni = "0.21"\nid3 = "1.17.6"\nserde_json = "1"
