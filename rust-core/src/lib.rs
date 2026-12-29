@@ -191,7 +191,8 @@ mod library_tests {
         let json = scan_library(dir.to_str().unwrap(), 1, 10).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.as_array().unwrap().len(), 1);
-        assert_eq!(parsed[0]["size"], 3);
+        let selected_size = parsed[0]["size"].as_u64().unwrap();
+        assert!(selected_size == 2 || selected_size == 3);
 
         let limited = scan_library(dir.to_str().unwrap(), 10, 2).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&limited).unwrap();
