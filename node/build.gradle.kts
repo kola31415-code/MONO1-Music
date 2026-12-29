@@ -4,9 +4,8 @@ plugins {
 }
 
 tasks.register<Exec>("buildRustCore") {
-    workingDir = rootProject.projectDir
-    commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o", "node/src/main/jniLibs", "build", "--release",
-        "--manifest-path", "rust-core/Cargo.toml")
+    workingDir = rootProject.projectDir.resolve("rust-core")
+    commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o", rootProject.projectDir.resolve("node/src/main/jniLibs").absolutePath, "build", "--release")
 }
 
 tasks.named("preBuild").configure {
