@@ -201,3 +201,101 @@ mod library_tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+
+fn library_index(directory: &str, max_tracks: usize, max_total_bytes: u64, cached_json: &str) -> Result<String, String> {
+    if cached_json.len() > 1_000_000 { return Err("metadata cache too large".into()); }
+    let cached: serde_json::Value = serde_json::from_str(cached_json).unwrap_or_else(|_| serde_json::json!([]));
+    let mut cache_by_path = std::collections::HashMap::new();
+    if let Some(items) = cached.as_array() {
+        for item in items {
+            if let Some(path) = item.get("path").and_then(|v| v.as_str()) {
+                cache_by_path.insert(path.to_string(), item.clone());
+            }
+        }
+    }
+    let scanned: serde_json::Value = serde_json::from_str(&scan_library(directory, max_tracks, max_total_bytes)?) 
+        .map_err(|error| error.to_string())?;
+    let mut output = Vec::new();
+    if let Some(items) = scanned.as_array() {
+        for item in items {
+            let path = item.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+            let modified = item.get("modified_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+            let cached_item = cache_by_path.get(path).filter(|cached| {
+                cached.get("size").and_then(|v| v.as_u64()) == Some(size)
+                    && cached.get("modified_ms").and_then(|v| v.as_u64()) == Some(modified)
+            });
+            let (title, artist) = if let Some(cached) = cached_item {
+                (
+                    cached.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    cached.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                )
+            } else if path.to_ascii_lowercase().ends_with(".mp3") {
+                match id3::no_tag_ok(Tag::read_from_path(path)) {
+                    Ok(Some(tag)) => (
+                        tag.title().unwrap_or("").to_string(),
+                        tag.artist().unwrap_or("").to_string(),
+                    ),
+                    _ => (String::new(), String::new()),
+                }
+            } else { (String::new(), String::new()) };
+            output.push(serde_json::json!({
+                "path": path, "size": size, "modified_ms": modified,
+                "title": title, "artist": artist
+            }));
+        }
+    }
+    serde_json::to_string(&output).map_err(|error| error.to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeScanLibraryIndex(
+    mut env: JNIEnv, _object: JClass, directory: JString, max_tracks: jni::sys::jint,
+    max_total_bytes: jni::sys::jlong, cached_json: JString,
+) -> jni::sys::jstring {
+    let directory = match jstring_to_string(&mut env, &directory) { Ok(value) => value, Err(_) => return std::ptr::null_mut() };
+    let cached = match jstring_to_string(&mut env, &cached_json) { Ok(value) => value, Err(_) => return std::ptr::null_mut() };
+    if max_tracks <= 0 || max_total_bytes <= 0 { return std::ptr::null_mut(); }
+    match library_index(&directory, max_tracks as usize, max_total_bytes as u64, &cached)
+        .and_then(|json| env.new_string(json).map(|value| value.into_raw()).map_err(|error| error.to_string())) {
+        Ok(value) => value, Err(_) => std::ptr::null_mut()
+    }
+}
+
+#[cfg(test)]
+mod library_cache_tests {
+    use super::library_index;
+    use serde_json::json;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn reuses_metadata_only_when_file_fingerprint_matches() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-cache-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.mp3");
+        fs::write(&path, [1_u8, 2, 3, 4]).unwrap();
+        let size = 4_u64;
+        let modified = fs::metadata(&path).unwrap().modified().unwrap()
+            .duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let cached = json!([{
+            "path": path.to_string_lossy(), "size": size,
+            "modified_ms": modified, "title": "Cached title", "artist": "Cached artist"
+        }]).to_string();
+        let result = library_index(dir.to_str().unwrap(), 10, 100, &cached).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed[0]["title"], "Cached title");
+        assert_eq!(parsed[0]["artist"], "Cached artist");
+        let stale = json!([{
+            "path": path.to_string_lossy(), "size": 999,
+            "modified_ms": modified, "title": "Stale title", "artist": "Stale artist"
+        }]).to_string();
+        let refreshed = library_index(dir.to_str().unwrap(), 10, 100, &stale).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&refreshed).unwrap();
+        assert_eq!(parsed[0]["title"], "");
+        assert_eq!(parsed[0]["artist"], "");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
