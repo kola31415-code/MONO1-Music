@@ -1,16 +1,16 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
 tasks.register<Exec>("buildRustCore") {
     workingDir = rootProject.projectDir
-    commandLine("cargo", "ndk", '-t', 'arm64-v8a', '-t', 'armeabi-v7a', '-t', 'x86_64', "-o", "app/src/main/jniLibs", "build", "--release",
+    commandLine("cargo", "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64", "-o", "app/src/main/jniLibs", "build", "--release",
         "--manifest-path", "rust-core/Cargo.toml")
 }
 
 tasks.named("preBuild").configure {
     dependsOn("buildRustCore")
-}
-
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
