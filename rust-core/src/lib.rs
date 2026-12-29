@@ -124,3 +124,79 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeReadArtwork(
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+
+fn scan_library(directory: &str, max_tracks: usize, max_total_bytes: u64) -> Result<String, String> {
+    let mut entries: Vec<(String, u64, u128)> = Vec::new();
+    for item in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let item = item.map_err(|error| error.to_string())?;
+        let kind = item.file_type().map_err(|error| error.to_string())?;
+        if !kind.is_file() { continue; }
+        let metadata = item.metadata().map_err(|error| error.to_string())?;
+        let size = metadata.len();
+        if size == 0 || size > max_total_bytes { continue; }
+        let modified = metadata.modified().ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis()).unwrap_or(0);
+        entries.push((item.path().to_string_lossy().into_owned(), size, modified));
+    }
+    entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let mut selected = Vec::new();
+    let mut total = 0_u64;
+    for (path, size, modified) in entries {
+        if selected.len() >= max_tracks { break; }
+        if total.saturating_add(size) > max_total_bytes { continue; }
+        total = total.saturating_add(size);
+        selected.push(serde_json::json!({
+            "path": path,
+            "size": size,
+            "modified_ms": modified
+        }));
+    }
+    serde_json::to_string(&selected).map_err(|error| error.to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeScanLibrary(
+    mut env: JNIEnv, _object: JClass, directory: JString, max_tracks: jni::sys::jint,
+    max_total_bytes: jni::sys::jlong,
+) -> jni::sys::jstring {
+    let directory = match jstring_to_string(&mut env, &directory) {
+        Ok(value) => value,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    if max_tracks <= 0 || max_total_bytes <= 0 { return std::ptr::null_mut(); }
+    match scan_library(&directory, max_tracks as usize, max_total_bytes as u64)
+        .and_then(|json| env.new_string(json).map(|value| value.into_raw()).map_err(|error| error.to_string())) {
+        Ok(value) => value,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::scan_library;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn library_scan_skips_empty_files_and_obeys_count_and_size_limits() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-library-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("empty.mp3"), []).unwrap();
+        fs::write(dir.join("first.mp3"), [1_u8, 2, 3]).unwrap();
+        fs::write(dir.join("second.flac"), [4_u8, 5]).unwrap();
+
+        let json = scan_library(dir.to_str().unwrap(), 1, 10).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        assert_eq!(parsed[0]["size"], 3);
+
+        let limited = scan_library(dir.to_str().unwrap(), 10, 2).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&limited).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        assert_eq!(parsed[0]["size"], 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

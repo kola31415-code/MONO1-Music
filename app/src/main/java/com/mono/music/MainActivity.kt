@@ -331,10 +331,11 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
-        tracks = folder.listFiles()
-            ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
+        tracks = RustMusicCore.scanLibrary(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES)
+            ?: folder.listFiles()
+                ?.filter { it.isFile && it.length() > 0L && it.parentFile?.canonicalFile == folder.canonicalFile }
+                ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
         renderLibrary()
         Thread {
             tracks.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->

@@ -1,10 +1,25 @@
 package com.mono.music
 
-/** JNI boundary for local ID3 metadata operations. */
+import org.json.JSONArray
+import java.io.File
+
+/** JNI boundary for local Rust media-library and ID3 operations. */
 internal object RustMusicCore {
     init { System.loadLibrary("mono_music_core") }
     external fun nativeValidateMetadata(title: String, artist: String, lyrics: String): Boolean
     external fun nativeReadMetadata(path: String): String?
     external fun nativeReadArtwork(path: String): ByteArray?
     external fun nativeWriteMetadata(path: String, title: String, artist: String, lyrics: String, coverPath: String): Boolean
+    external fun nativeScanLibrary(directory: String, maxTracks: Int, maxTotalBytes: Long): String?
+
+    fun scanLibrary(directory: File, maxTracks: Int, maxTotalBytes: Long): List<File>? {
+        val encoded = nativeScanLibrary(directory.absolutePath, maxTracks, maxTotalBytes) ?: return null
+        val entries = JSONArray(encoded)
+        return buildList {
+            for (index in 0 until entries.length()) {
+                val path = entries.getJSONObject(index).optString("path")
+                if (path.isNotBlank()) add(File(path))
+            }
+        }
+    }
 }
