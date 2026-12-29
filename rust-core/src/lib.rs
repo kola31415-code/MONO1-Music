@@ -119,8 +119,7 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeReadArtwork(
         Err(_) => return std::ptr::null_mut(),
     };
     let Some(picture) = tag.pictures().next() else { return std::ptr::null_mut(); };
-    let bytes: Vec<i8> = picture.data.iter().map(|byte| *byte as i8).collect();
-    match env.byte_array_from_slice(&bytes) {
+    match env.byte_array_from_slice(&picture.data) {
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
