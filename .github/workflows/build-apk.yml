@@ -21,6 +21,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Set up Rust and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Run Rust tests
+        run: cargo test --manifest-path rust-core/Cargo.toml
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
