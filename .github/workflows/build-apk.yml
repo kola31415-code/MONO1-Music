@@ -39,8 +39,12 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Fetch Rust dependencies
         run: cargo fetch --manifest-path rust-core/Cargo.toml
+      - name: Install CMake for the offline Whisper engine
+        run: sudo apt-get update && sudo apt-get install -y cmake
       - name: Run Rust tests
-        run: cargo test --offline --manifest-path rust-core/Cargo.toml
+        run: cargo test --offline --manifest-path rust-core/Cargo.toml --features whisper
+        env:
+          WHISPER_DONT_GENERATE_BINDINGS: "1"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -49,6 +53,12 @@ jobs:
         run: |
           mkdir -p node/src/main/res/drawable-nodpi
           base64 --decode node/icon-base64.txt > node/src/main/res/drawable-nodpi/generated_icon.webp
+      - name: Package offline Whisper Tiny model
+        run: |
+          mkdir -p node/src/main/assets
+          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny.bin \\
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          test "$(stat -c%s node/src/main/assets/ggml-tiny.bin)" -gt 10000000
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload MONO Music APK
