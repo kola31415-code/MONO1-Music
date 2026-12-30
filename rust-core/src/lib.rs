@@ -48,12 +48,28 @@ fn validate_mp3_file(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn read_id3_tag(path: &str) -> Result<Option<Tag>, String> {
+    let parsed = id3::no_tag_ok(Tag::read_from_path(path)).map_err(|error| error.to_string())?;
+    if parsed.is_some() { return Ok(parsed); }
+
+    // Some malformed ID3 headers are classified by the parser as "no tag".
+    // Preserve the distinction: an ID3 signature with an unreadable tag is
+    // corruption, not an untagged MP3, and must never be silently overwritten.
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut signature = [0_u8; 3];
+    let count = file.read(&mut signature).map_err(|error| error.to_string())?;
+    if count == 3 && &signature == b"ID3" {
+        return Err("malformed or truncated ID3 tag".into());
+    }
+    Ok(None)
+}
+
 fn read_metadata(path: &str) -> Result<String, String> {
     validate_mp3_file(path)?;
-    let tag = match id3::no_tag_ok(Tag::read_from_path(path)) {
-        Ok(Some(tag)) => tag,
-        Ok(None) => Tag::new(),
-        Err(error) => return Err(error.to_string()),
+    let tag = match read_id3_tag(path)? {
+        Some(tag) => tag,
+        None => Tag::new(),
     };
     let lyrics = tag.lyrics().next().map(|frame| frame.text.as_str()).unwrap_or("");
     serde_json::to_string(&serde_json::json!({
@@ -66,10 +82,9 @@ fn read_metadata(path: &str) -> Result<String, String> {
 fn write_metadata(path: &str, title: &str, artist: &str, lyrics: &str, cover_path: &str) -> Result<(), String> {
     if !valid_metadata(title, artist, lyrics) { return Err("invalid metadata".into()); }
     validate_mp3_file(path)?;
-    let mut tag = match id3::no_tag_ok(Tag::read_from_path(path)) {
-        Ok(Some(tag)) => tag,
-        Ok(None) => Tag::new(),
-        Err(error) => return Err(error.to_string()),
+    let mut tag = match read_id3_tag(path)? {
+        Some(tag) => tag,
+        None => Tag::new(),
     };
     if title.trim().is_empty() { tag.remove_title(); } else { tag.set_title(title.trim()); }
     if artist.trim().is_empty() { tag.remove_artist(); } else { tag.set_artist(artist.trim()); }
@@ -270,7 +285,7 @@ fn library_index(directory: &str, max_tracks: usize, max_total_bytes: u64, cache
                     true,
                 )
             } else if path.to_ascii_lowercase().ends_with(".mp3") {
-                match id3::no_tag_ok(Tag::read_from_path(path)) {
+                match read_id3_tag(path) {
                     Ok(Some(tag)) => (
                         tag.title().unwrap_or("").to_string(),
                         tag.artist().unwrap_or("").to_string(),
@@ -723,6 +738,16 @@ mod atomic_metadata_write_tests {
         let track = directory.join("track.mp3");
         fs::write(&track, b"original audio bytes").unwrap();
         (directory, track)
+    }
+
+    #[test]
+    fn malformed_id3_header_is_not_treated_as_an_untagged_file() {
+        let (directory, track) = test_track();
+        fs::write(&track, b"ID3\\x04\\x00\\x00\\x00\\x00\\x10\\x00").unwrap();
+        let original = fs::read(&track).unwrap();
+        assert!(write_metadata_atomic(track.to_str().unwrap(), "Title", "Artist", "", "").is_err());
+        assert_eq!(fs::read(&track).unwrap(), original);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
