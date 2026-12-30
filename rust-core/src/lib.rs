@@ -258,23 +258,31 @@ fn library_index(directory: &str, max_tracks: usize, max_total_bytes: u64, cache
                 cached.get("size").and_then(|v| v.as_u64()) == Some(size)
                     && cached.get("modified_ms").and_then(|v| v.as_u64()) == Some(modified)
             });
-            let (title, artist) = if let Some(cached) = cached_item {
+            // A previous parse failure must never become a permanent blank cache hit.
+            // Legacy cache rows without metadata_valid remain readable for compatibility.
+            let reusable_cache = cached_item.filter(|cached| {
+                cached.get("metadata_valid").and_then(|v| v.as_bool()) != Some(false)
+            });
+            let (title, artist, metadata_valid) = if let Some(cached) = reusable_cache {
                 (
                     cached.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     cached.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    true,
                 )
             } else if path.to_ascii_lowercase().ends_with(".mp3") {
                 match id3::no_tag_ok(Tag::read_from_path(path)) {
                     Ok(Some(tag)) => (
                         tag.title().unwrap_or("").to_string(),
                         tag.artist().unwrap_or("").to_string(),
+                        true,
                     ),
-                    _ => (String::new(), String::new()),
+                    Ok(None) => (String::new(), String::new(), true),
+                    Err(_) => (String::new(), String::new(), false),
                 }
-            } else { (String::new(), String::new()) };
+            } else { (String::new(), String::new(), true) };
             output.push(serde_json::json!({
                 "path": path, "size": size, "modified_ms": modified,
-                "title": title, "artist": artist
+                "title": title, "artist": artist, "metadata_valid": metadata_valid
             }));
         }
     }
@@ -411,6 +419,27 @@ mod cache_boundary_tests {
     #[test]
     fn rejects_oversized_cache() {
         assert!(library_index(".", 1, 1, &" ".repeat(1_000_001)).is_err());
+    }
+
+    #[test]
+    fn corrupt_id3_metadata_is_not_cached_as_a_permanent_blank_result() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-corrupt-id3-cache-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("damaged.mp3");
+        fs::write(&path, b"ID3\\xff\\xff\\xff\\xff\\xff\\xff").unwrap();
+
+        let first = library_index(dir.to_str().unwrap(), 10, 100, "[]").unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(parsed[0]["metadata_valid"], false);
+        assert_eq!(parsed[0]["title"], "");
+
+        // Reusing the emitted cache must retry the malformed tag instead of
+        // treating the blank fallback as a successful metadata read.
+        let second = library_index(dir.to_str().unwrap(), 10, 100, &first).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&second).unwrap();
+        assert_eq!(parsed[0]["metadata_valid"], false);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
