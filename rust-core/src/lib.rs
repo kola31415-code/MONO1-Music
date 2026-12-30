@@ -65,8 +65,15 @@ fn write_metadata(path: &str, title: &str, artist: &str, lyrics: &str, cover_pat
         tag.add_frame(Lyrics { lang: "eng".to_string(), description: String::new(), text: lyrics.to_string() });
     }
     if !cover_path.is_empty() {
-        let bytes = std::fs::read(cover_path).map_err(|e| e.to_string())?;
-        if bytes.len() > 5 * 1024 * 1024 { return Err("cover too large".into()); }
+        use std::io::Read;
+        const MAX_COVER_BYTES: u64 = 5 * 1024 * 1024;
+        let file = std::fs::File::open(cover_path).map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("cover is not a regular file".into());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_COVER_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_COVER_BYTES { return Err("cover too large".into()); }
         let lower = cover_path.to_ascii_lowercase();
         let mime = if lower.ends_with(".png") { "image/png" } else if lower.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
         tag.remove_all_pictures();
@@ -119,6 +126,7 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeReadArtwork(
         Err(_) => return std::ptr::null_mut(),
     };
     let Some(picture) = tag.pictures().next() else { return std::ptr::null_mut(); };
+    if picture.data.len() > 5 * 1024 * 1024 { return std::ptr::null_mut(); }
     match env.byte_array_from_slice(&picture.data) {
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -296,6 +304,27 @@ mod library_cache_tests {
         let parsed: serde_json::Value = serde_json::from_str(&refreshed).unwrap();
         assert_eq!(parsed[0]["title"], "");
         assert_eq!(parsed[0]["artist"], "");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod cover_limit_tests {
+    use super::write_metadata;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn oversized_cover_does_not_modify_track() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-cover-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let track = dir.join("track.mp3");
+        let cover = dir.join("cover.jpg");
+        fs::write(&track, [1_u8, 2, 3]).unwrap();
+        fs::write(&cover, vec![0_u8; 5 * 1024 * 1024 + 1]).unwrap();
+        assert!(write_metadata(track.to_str().unwrap(), "Title", "Artist", "", cover.to_str().unwrap()).is_err());
+        assert_eq!(fs::read(&track).unwrap(), [1_u8, 2, 3]);
         fs::remove_dir_all(dir).unwrap();
     }
 }
