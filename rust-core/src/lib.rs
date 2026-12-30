@@ -840,3 +840,7 @@ mod import_finalization_tests {
         fs::remove_dir_all(other).unwrap();
     }
 }
+
+
+#[cfg(feature = "whisper")]
+mod whisper_jni;
