@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private lateinit var shuffleButton: TextView
     private lateinit var repeatButton: TextView
     private var tracks: List<File> = emptyList()
+    private var libraryRefreshToken = 0
     private var currentIndex = -1
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
@@ -476,24 +477,51 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
-        tracks = folder.listFiles()
-            ?.filter {
-                it.isFile && it.length() > 0L &&
-                    !it.name.startsWith("mono-import-") &&
-                    it.parentFile?.canonicalFile == folder.canonicalFile
-            }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-        renderLibrary()
-        val snapshot = tracks
+        val refreshToken = ++libraryRefreshToken
         Thread {
-            snapshot.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
-                if (!metadataCache.containsKey(file.absolutePath)) {
-                    metadataCache[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            val cachePreferences = getSharedPreferences("mono_library", MODE_PRIVATE)
+            val previousCache = cachePreferences.getString("metadata_index", "[]").orEmpty()
+            val index = RustMusicCore.scanLibraryIndex(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES, previousCache)
+            if (index != null) {
+                runOnUiThread {
+                    if (isFinishing || refreshToken != libraryRefreshToken) return@runOnUiThread
+                    tracks = index.tracks.map { it.file }
+                    val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+                    metadataCache.keys.retainAll(activePaths)
+                    index.tracks.forEach { track ->
+                        if (track.file.extension.equals("mp3", ignoreCase = true)) {
+                            metadataCache[track.file.absolutePath] = Mp3Metadata(track.title, track.artist)
+                        }
+                    }
+                    cachePreferences.edit().putString("metadata_index", index.cacheJson).apply()
+                    renderLibrary()
                 }
+                return@Thread
             }
-            runOnUiThread { if (!isFinishing && !isDestroyed) renderLibrary() }
+
+            val scanned = RustMusicCore.scanLibrary(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES)
+                ?: folder.listFiles()
+                    ?.filter {
+                        it.isFile && it.length() > 0L &&
+                            !it.name.startsWith("mono-import-") &&
+                            it.parentFile?.canonicalFile == folder.canonicalFile
+                    }
+                    ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+            val loadedMetadata = HashMap<String, Mp3Metadata>()
+            scanned.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
+                loadedMetadata[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            }
+            runOnUiThread {
+                if (isFinishing || refreshToken != libraryRefreshToken) return@runOnUiThread
+                tracks = scanned
+                val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+                metadataCache.keys.retainAll(activePaths)
+                metadataCache.putAll(loadedMetadata)
+                renderLibrary()
+            }
         }.start()
+        renderLibrary()
     }
 
     private fun renderLibrary() {
