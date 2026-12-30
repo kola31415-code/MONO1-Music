@@ -415,11 +415,6 @@ class MainActivity : Activity() {
                 .trim().take(100).ifBlank { "audio_file" }
             val folder = File(filesDir, "music")
             if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("storage")
-            val existing = folder.listFiles()?.filter { it.isFile } ?: emptyList()
-            if (existing.size >= MAX_TRACK_COUNT) throw IllegalStateException("track_limit")
-            val usedBytes = existing.sumOf { it.length().coerceAtLeast(0L) }
-            val remainingBytes = MAX_LIBRARY_BYTES - usedBytes
-            if (remainingBytes <= 0L) throw IllegalStateException("library_full")
             var candidate = File(folder, "${System.currentTimeMillis()}_$safeName")
             var suffix = 1
             while (candidate.exists()) {
@@ -437,7 +432,7 @@ class MainActivity : Activity() {
                         val read = input.read(buffer)
                         if (read < 0) break
                         total += read
-                        if (total > MAX_TRACK_BYTES || total > remainingBytes) {
+                        if (total > MAX_TRACK_BYTES) {
                             throw IllegalArgumentException("too_large")
                         }
                         out.write(buffer, 0, read)
@@ -448,18 +443,12 @@ class MainActivity : Activity() {
                 throw IllegalArgumentException("empty_or_incomplete_file")
             }
 
-            try {
-                java.nio.file.Files.move(
-                    tempFile.toPath(),
-                    candidate.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(tempFile.toPath(), candidate.toPath())
-            }
+            val finalized = RustMusicCore.finalizeImport(
+                tempFile, candidate, MAX_TRACK_COUNT, MAX_TRACK_BYTES, MAX_LIBRARY_BYTES
+            )
+            if (!finalized) throw IllegalStateException("Rust core rejected audio import")
             temporary = null
             output = candidate
-            temporary = null
             true
         } catch (_: Exception) {
             output?.delete()
