@@ -152,6 +152,11 @@ fn scan_library(directory: &str, max_tracks: usize, max_total_bytes: u64) -> Res
     let mut entries: Vec<(String, u64, u128)> = Vec::new();
     for item in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
         let item = item.map_err(|error| error.to_string())?;
+        let name = item.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(".mono-edit-") || name.starts_with(".mono-backup-") {
+            continue;
+        }
         let kind = item.file_type().map_err(|error| error.to_string())?;
         if !kind.is_file() { continue; }
         let metadata = item.metadata().map_err(|error| error.to_string())?;
@@ -282,6 +287,31 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeScanLibraryIndex(
     match library_index(&directory, max_tracks as usize, max_total_bytes as u64, &cached)
         .and_then(|json| env.new_string(json).map(|value| value.into_raw()).map_err(|error| error.to_string())) {
         Ok(value) => value, Err(_) => std::ptr::null_mut()
+    }
+}
+
+#[cfg(test)]
+mod library_transaction_file_tests {
+    use super::scan_library;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn library_scan_hides_interrupted_metadata_transaction_files() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-transaction-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("track.mp3"), [1_u8, 2, 3]).unwrap();
+        fs::write(dir.join(".mono-edit-interrupted.mp3"), [4_u8, 5, 6]).unwrap();
+        fs::write(dir.join(".mono-backup-interrupted.mp3"), [7_u8, 8, 9]).unwrap();
+
+        let json = scan_library(dir.to_str().unwrap(), 10, 100).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let paths: Vec<&str> = parsed.as_array().unwrap().iter()
+            .map(|entry| entry["path"].as_str().unwrap()).collect();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].ends_with("track.mp3"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 
