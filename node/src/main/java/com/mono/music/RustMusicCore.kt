@@ -10,6 +10,7 @@ internal object RustMusicCore {
     external fun nativeReadMetadata(path: String): String?
     external fun nativeReadArtwork(path: String): ByteArray?
     external fun nativeWriteMetadata(path: String, title: String, artist: String, lyrics: String, coverPath: String): Boolean
+    external fun nativeWriteMetadataAtomic(path: String, title: String, artist: String, lyrics: String, coverPath: String): Boolean
     external fun nativeScanLibrary(directory: String, maxTracks: Int, maxTotalBytes: Long): String?
     external fun nativeFilterLibrary(rowsJson: String, query: String, sortMode: Int): String?
 
