@@ -583,3 +583,123 @@ mod library_filter_tests {
         assert!(filter_library_rows(&" ".repeat(2 * 1024 * 1024 + 1), "", 0).is_err());
     }
 }
+
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static MP3_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn write_metadata_atomic(
+    path: &str,
+    title: &str,
+    artist: &str,
+    lyrics: &str,
+    cover_path: &str,
+) -> Result<(), String> {
+    validate_mp3_file(path)?;
+    if !valid_metadata(title, artist, lyrics) {
+        return Err("invalid metadata".into());
+    }
+    let source = Path::new(path);
+    let parent = source.parent().ok_or_else(|| "MP3 parent directory missing".to_string())?;
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos()).unwrap_or(0);
+    let counter = MP3_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(".mono-edit-{timestamp}-{counter}.mp3"));
+    if temporary.exists() { return Err("temporary MP3 path already exists".into()); }
+
+    let result = (|| -> Result<(), String> {
+        std::fs::copy(source, &temporary).map_err(|error| error.to_string())?;
+        let temp_path = temporary.to_str().ok_or_else(|| "temporary path is not valid UTF-8".to_string())?;
+        write_metadata(temp_path, title, artist, lyrics, cover_path)?;
+        std::fs::File::open(&temporary)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| error.to_string())?;
+
+        // Android uses POSIX rename semantics: replacing the destination is atomic.
+        // The original file remains intact until this final operation succeeds.
+        std::fs::rename(&temporary, source).map_err(|error| error.to_string())?;
+        if let Ok(directory) = std::fs::File::open(parent) {
+            let _ = directory.sync_all();
+        }
+        Ok(())
+    })();
+
+    if temporary.exists() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeWriteMetadataAtomic(
+    mut env: JNIEnv,
+    _object: JClass,
+    path: JString,
+    title: JString,
+    artist: JString,
+    lyrics: JString,
+    cover_path: JString,
+) -> jni::sys::jboolean {
+    let path = match jstring_to_string(&mut env, &path) { Ok(value) => value, Err(_) => return 0 };
+    let title = match jstring_to_string(&mut env, &title) { Ok(value) => value, Err(_) => return 0 };
+    let artist = match jstring_to_string(&mut env, &artist) { Ok(value) => value, Err(_) => return 0 };
+    let lyrics = match jstring_to_string(&mut env, &lyrics) { Ok(value) => value, Err(_) => return 0 };
+    let cover = match jstring_to_string(&mut env, &cover_path) { Ok(value) => value, Err(_) => return 0 };
+    if write_metadata_atomic(&path, &title, &artist, &lyrics, &cover).is_ok() { 1 } else { 0 }
+}
+
+#[cfg(test)]
+mod atomic_metadata_write_tests {
+    use super::{read_metadata, write_metadata_atomic};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_track() -> (std::path::PathBuf, std::path::PathBuf) {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("mono-atomic-write-{unique}"));
+        fs::create_dir_all(&directory).unwrap();
+        let track = directory.join("track.mp3");
+        fs::write(&track, b"original audio bytes").unwrap();
+        (directory, track)
+    }
+
+    #[test]
+    fn rejects_invalid_metadata_without_changing_original() {
+        let (directory, track) = test_track();
+        let original = fs::read(&track).unwrap();
+        assert!(write_metadata_atomic(track.to_str().unwrap(), &"x".repeat(201), "", "", "").is_err());
+        assert_eq!(fs::read(&track).unwrap(), original);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn replaces_track_only_after_metadata_write_succeeds() {
+        let (directory, track) = test_track();
+        write_metadata_atomic(track.to_str().unwrap(), "Edited title", "Artist", "Lyrics", "")
+            .expect("atomic ID3 write should succeed");
+        let metadata = read_metadata(track.to_str().unwrap()).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(parsed["title"], "Edited title");
+        assert_eq!(parsed["artist"], "Artist");
+        assert_eq!(parsed["lyrics"], "Lyrics");
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_cover_validation_preserves_original_file() {
+        let (directory, track) = test_track();
+        let original = fs::read(&track).unwrap();
+        let cover = directory.join("too-large.jpg");
+        fs::write(&cover, vec![0_u8; 5 * 1024 * 1024 + 1]).unwrap();
+        assert!(write_metadata_atomic(
+            track.to_str().unwrap(), "Title", "Artist", "", cover.to_str().unwrap()
+        ).is_err());
+        assert_eq!(fs::read(&track).unwrap(), original);
+        assert!(!directory.join(".mono-edit-").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
