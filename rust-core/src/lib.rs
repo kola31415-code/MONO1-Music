@@ -427,7 +427,7 @@ mod cache_boundary_tests {
         let dir = std::env::temp_dir().join(format!("mono-corrupt-id3-cache-{unique}"));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("damaged.mp3");
-        fs::write(&path, b"ID3\\xff\\xff\\xff\\xff\\xff\\xff").unwrap();
+        fs::write(&path, b"ID3\xff\xff\xff\xff\xff\xff").unwrap();
 
         let first = library_index(dir.to_str().unwrap(), 10, 100, "[]").unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&first).unwrap();
