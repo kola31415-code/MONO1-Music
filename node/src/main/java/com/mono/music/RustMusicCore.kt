@@ -4,6 +4,9 @@ import org.json.JSONArray
 import java.io.File
 
 /** JNI boundary for local Rust media-library and ID3 operations. */
+internal data class IndexedTrack(val file: File, val title: String, val artist: String)
+internal data class LibraryIndex(val tracks: List<IndexedTrack>, val cacheJson: String)
+
 internal object RustMusicCore {
     init { System.loadLibrary("mono_music_core") }
     external fun nativeValidateMetadata(title: String, artist: String, lyrics: String): Boolean
@@ -12,6 +15,7 @@ internal object RustMusicCore {
     external fun nativeWriteMetadata(path: String, title: String, artist: String, lyrics: String, coverPath: String): Boolean
     external fun nativeWriteMetadataAtomic(path: String, title: String, artist: String, lyrics: String, coverPath: String): Boolean
     external fun nativeScanLibrary(directory: String, maxTracks: Int, maxTotalBytes: Long): String?
+    external fun nativeScanLibraryIndex(directory: String, maxTracks: Int, maxTotalBytes: Long, cachedJson: String): String?
     external fun nativeFilterLibrary(rowsJson: String, query: String, sortMode: Int): String?
 
 
@@ -25,6 +29,25 @@ internal object RustMusicCore {
                     if (value >= 0) add(value)
                 }
             }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun scanLibraryIndex(directory: File, maxTracks: Int, maxTotalBytes: Long, cachedJson: String): LibraryIndex? {
+        val encoded = nativeScanLibraryIndex(directory.absolutePath, maxTracks, maxTotalBytes, cachedJson) ?: return null
+        return try {
+            val entries = JSONArray(encoded)
+            val tracks = buildList {
+                for (index in 0 until entries.length()) {
+                    val item = entries.getJSONObject(index)
+                    val path = item.optString("path")
+                    if (path.isNotBlank()) add(IndexedTrack(
+                        File(path), item.optString("title"), item.optString("artist")
+                    ))
+                }
+            }
+            LibraryIndex(tracks, encoded)
         } catch (_: Exception) {
             null
         }
