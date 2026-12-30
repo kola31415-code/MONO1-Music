@@ -522,18 +522,35 @@ class MainActivity : Activity() {
         val query = searchQuery.trim()
         val playlist = selectedPlaylist
         val members = playlist?.let { playlistMembers(it) }
-        val visibleTracks = tracks.withIndex().filter { indexed ->
-            val file = indexed.value
-            val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
-            (members == null || file.name in members) && (query.isBlank() ||
-                displayName(file).contains(query, ignoreCase = true) ||
-                artist.contains(query, ignoreCase = true) ||
-                file.name.contains(query, ignoreCase = true))
-        }.let { entries ->
-            when (sortMode) {
-                1 -> entries.sortedBy { displayName(it.value).lowercase() }
-                2 -> entries.sortedWith(compareBy({ metadataCache[it.value.absolutePath]?.artist.orEmpty().lowercase() }, { displayName(it.value).lowercase() }))
-                else -> entries
+        val filterRows = org.json.JSONArray()
+        tracks.forEachIndexed { index, file ->
+            filterRows.put(org.json.JSONObject()
+                .put("index", index)
+                .put("title", displayName(file))
+                .put("artist", metadataCache[file.absolutePath]?.artist.orEmpty())
+                .put("fileName", file.name)
+                .put("playlistMember", members == null || file.name in members))
+        }
+        val rustIndices = RustMusicCore.filterLibrary(filterRows.toString(), query, sortMode)
+        val visibleTracks = if (rustIndices != null) {
+            rustIndices.mapNotNull { index ->
+                tracks.getOrNull(index)?.let { IndexedValue(index, it) }
+            }
+        } else {
+            // Safe local fallback if the native library cannot be loaded.
+            tracks.withIndex().filter { indexed ->
+                val file = indexed.value
+                val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
+                (members == null || file.name in members) && (query.isBlank() ||
+                    displayName(file).contains(query, ignoreCase = true) ||
+                    artist.contains(query, ignoreCase = true) ||
+                    file.name.contains(query, ignoreCase = true))
+            }.let { entries ->
+                when (sortMode) {
+                    1 -> entries.sortedBy { displayName(it.value).lowercase() }
+                    2 -> entries.sortedWith(compareBy({ metadataCache[it.value.absolutePath]?.artist.orEmpty().lowercase() }, { displayName(it.value).lowercase() }))
+                    else -> entries
+                }
             }
         }
         countLabel.text = if (query.isBlank() && selectedPlaylist == null) {
