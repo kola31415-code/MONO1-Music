@@ -360,3 +360,21 @@ mod cache_boundary_tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod metadata_boundary_tests {
+    use super::valid_metadata;
+
+    #[test]
+    fn accepts_exact_character_limits() {
+        assert!(valid_metadata(&"界".repeat(200), &"a".repeat(200), &"é".repeat(100_000)));
+    }
+
+    #[test]
+    fn rejects_nulls_and_excess_characters() {
+        assert!(!valid_metadata("a\0b", "", ""));
+        assert!(!valid_metadata("", "a\0b", ""));
+        assert!(!valid_metadata("", "", "a\0b"));
+        assert!(!valid_metadata("", &"界".repeat(201), ""));
+    }
+}
