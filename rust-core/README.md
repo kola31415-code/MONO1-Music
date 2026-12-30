@@ -50,7 +50,7 @@ WHISPER_DONT_GENERATE_BINDINGS=1 cargo test --manifest-path rust-core/Cargo.toml
 
 The MONO Music Android target builds the default Rust feature set. MONO NODE
 builds the same crate with `--features whisper` and packages the multilingual
-Whisper Tiny model as an APK asset. The CI workflow fetches Cargo dependencies
+quantized Whisper Tiny Q5_1 model as an APK asset. The CI workflow fetches Cargo dependencies
 and the model before packaging.
 
 ## Offline behaviour
