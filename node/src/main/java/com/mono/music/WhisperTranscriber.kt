@@ -12,8 +12,8 @@ import java.nio.ByteOrder
  * The model is packaged as an APK asset and copied to app-private storage.
  */
 object WhisperTranscriber {
-    private const val MODEL_ASSET = "ggml-tiny.bin"
-    private const val MODEL_FILE = "ggml-tiny.bin"
+    private const val MODEL_ASSET = "ggml-tiny-q5_1.bin"
+    private const val MODEL_FILE = "ggml-tiny-q5_1.bin"
     private const val TARGET_SAMPLE_RATE = 16_000
     private const val MAX_DURATION_SECONDS = 20 * 60
     private const val MAX_MODEL_BYTES = 512L * 1024L * 1024L
