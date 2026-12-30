@@ -537,7 +537,7 @@ class MainActivity : Activity() {
                 tracks.getOrNull(index)?.let { IndexedValue(index, it) }
             }
         } else {
-            // Safe local fallback if the native library cannot be loaded.
+            // Preserve local behavior if Rust declines the filter request.
             tracks.withIndex().filter { indexed ->
                 val file = indexed.value
                 val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
