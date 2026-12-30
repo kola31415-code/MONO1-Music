@@ -483,3 +483,103 @@ mod mp3_file_boundary_tests {
         fs::remove_file(oversized).unwrap();
     }
 }
+
+
+fn filter_library_rows(encoded_rows: &str, query: &str, sort_mode: i32) -> Result<String, String> {
+    const MAX_ROWS_JSON_BYTES: usize = 2 * 1024 * 1024;
+    if encoded_rows.len() > MAX_ROWS_JSON_BYTES { return Err("library rows too large".into()); }
+    if query.chars().count() > 512 { return Err("search query too long".into()); }
+
+    let rows: Vec<serde_json::Value> = serde_json::from_str(encoded_rows)
+        .map_err(|error| error.to_string())?;
+    if rows.len() > 500 { return Err("too many library rows".into()); }
+
+    let query = query.trim().to_lowercase();
+    let mut matched: Vec<(usize, String, String)> = Vec::new();
+    for (position, row) in rows.iter().enumerate() {
+        if row.get("playlistMember").and_then(|value| value.as_bool()) == Some(false) {
+            continue;
+        }
+        let title = row.get("title").and_then(|value| value.as_str()).unwrap_or("");
+        let artist = row.get("artist").and_then(|value| value.as_str()).unwrap_or("");
+        let file_name = row.get("fileName").and_then(|value| value.as_str()).unwrap_or("");
+        if !query.is_empty()
+            && !title.to_lowercase().contains(&query)
+            && !artist.to_lowercase().contains(&query)
+            && !file_name.to_lowercase().contains(&query)
+        {
+            continue;
+        }
+        let index = row.get("index").and_then(|value| value.as_u64())
+            .and_then(|value| usize::try_from(value).ok()).unwrap_or(position);
+        matched.push((index, title.to_lowercase(), artist.to_lowercase()));
+    }
+
+    match sort_mode {
+        1 => matched.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0))),
+        2 => matched.sort_by(|left, right| left.2.cmp(&right.2)
+            .then_with(|| left.1.cmp(&right.1)).then_with(|| left.0.cmp(&right.0))),
+        _ => {}
+    }
+    let indices: Vec<usize> = matched.into_iter().map(|(index, _, _)| index).collect();
+    serde_json::to_string(&indices).map_err(|error| error.to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeFilterLibrary(
+    mut env: JNIEnv,
+    _object: JClass,
+    encoded_rows: JString,
+    query: JString,
+    sort_mode: jni::sys::jint,
+) -> jni::sys::jstring {
+    let rows = match jstring_to_string(&mut env, &encoded_rows) {
+        Ok(value) => value,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let query = match jstring_to_string(&mut env, &query) {
+        Ok(value) => value,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    match filter_library_rows(&rows, &query, sort_mode)
+        .and_then(|value| env.new_string(value).map(|string| string.into_raw()).map_err(|error| error.to_string())) {
+        Ok(value) => value,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(test)]
+mod library_filter_tests {
+    use super::filter_library_rows;
+
+    fn sample_rows() -> String {
+        serde_json::json!([
+            {"index": 0, "title": "Beta", "artist": "Zulu", "fileName": "b.mp3", "playlistMember": true},
+            {"index": 1, "title": "Alpha", "artist": "Able", "fileName": "a.mp3", "playlistMember": true},
+            {"index": 2, "title": "Gamma", "artist": "Mira", "fileName": "g.mp3", "playlistMember": false}
+        ]).to_string()
+    }
+
+    #[test]
+    fn filters_by_title_artist_and_file_name_case_insensitively() {
+        let rows = sample_rows();
+        assert_eq!(filter_library_rows(&rows, "ALP", 0).unwrap(), "[1]");
+        assert_eq!(filter_library_rows(&rows, "zUlU", 0).unwrap(), "[0]");
+        assert_eq!(filter_library_rows(&rows, "B.MP3", 0).unwrap(), "[0]");
+    }
+
+    #[test]
+    fn sorts_by_title_or_artist_and_respects_playlist_membership() {
+        let rows = sample_rows();
+        assert_eq!(filter_library_rows(&rows, "", 0).unwrap(), "[0,1]");
+        assert_eq!(filter_library_rows(&rows, "", 1).unwrap(), "[1,0]");
+        assert_eq!(filter_library_rows(&rows, "", 2).unwrap(), "[1,0]");
+    }
+
+    #[test]
+    fn rejects_invalid_or_oversized_input() {
+        assert!(filter_library_rows("not json", "", 0).is_err());
+        assert!(filter_library_rows("[]", &"x".repeat(513), 0).is_err());
+        assert!(filter_library_rows(&" ".repeat(2 * 1024 * 1024 + 1), "", 0).is_err());
+    }
+}
