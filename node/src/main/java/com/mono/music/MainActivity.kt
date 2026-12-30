@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private lateinit var shuffleButton: TextView
     private lateinit var repeatButton: TextView
     private var tracks: List<File> = emptyList()
+    private var libraryRefreshToken = 0
     private var currentIndex = -1
     private var shuffleEnabled = false
     private var repeatMode = Player.REPEAT_MODE_OFF
@@ -414,11 +415,6 @@ class MainActivity : Activity() {
                 .trim().take(100).ifBlank { "audio_file" }
             val folder = File(filesDir, "music")
             if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("storage")
-            val existing = folder.listFiles()?.filter { it.isFile } ?: emptyList()
-            if (existing.size >= MAX_TRACK_COUNT) throw IllegalStateException("track_limit")
-            val usedBytes = existing.sumOf { it.length().coerceAtLeast(0L) }
-            val remainingBytes = MAX_LIBRARY_BYTES - usedBytes
-            if (remainingBytes <= 0L) throw IllegalStateException("library_full")
             var candidate = File(folder, "${System.currentTimeMillis()}_$safeName")
             var suffix = 1
             while (candidate.exists()) {
@@ -436,7 +432,7 @@ class MainActivity : Activity() {
                         val read = input.read(buffer)
                         if (read < 0) break
                         total += read
-                        if (total > MAX_TRACK_BYTES || total > remainingBytes) {
+                        if (total > MAX_TRACK_BYTES) {
                             throw IllegalArgumentException("too_large")
                         }
                         out.write(buffer, 0, read)
@@ -447,18 +443,12 @@ class MainActivity : Activity() {
                 throw IllegalArgumentException("empty_or_incomplete_file")
             }
 
-            try {
-                java.nio.file.Files.move(
-                    tempFile.toPath(),
-                    candidate.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(tempFile.toPath(), candidate.toPath())
-            }
+            val finalized = RustMusicCore.finalizeImport(
+                tempFile, candidate, MAX_TRACK_COUNT, MAX_TRACK_BYTES, MAX_LIBRARY_BYTES
+            )
+            if (!finalized) throw IllegalStateException("Rust core rejected audio import")
             temporary = null
             output = candidate
-            temporary = null
             true
         } catch (_: Exception) {
             output?.delete()
@@ -476,24 +466,51 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
         val folder = File(filesDir, "music")
-        tracks = folder.listFiles()
-            ?.filter {
-                it.isFile && it.length() > 0L &&
-                    !it.name.startsWith("mono-import-") &&
-                    it.parentFile?.canonicalFile == folder.canonicalFile
-            }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-        renderLibrary()
-        val snapshot = tracks
+        val refreshToken = ++libraryRefreshToken
         Thread {
-            snapshot.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
-                if (!metadataCache.containsKey(file.absolutePath)) {
-                    metadataCache[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            val cachePreferences = getSharedPreferences("mono_library", MODE_PRIVATE)
+            val previousCache = cachePreferences.getString("metadata_index", "[]").orEmpty()
+            val index = RustMusicCore.scanLibraryIndex(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES, previousCache)
+            if (index != null) {
+                runOnUiThread {
+                    if (isFinishing || refreshToken != libraryRefreshToken) return@runOnUiThread
+                    tracks = index.tracks.map { it.file }
+                    val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+                    metadataCache.keys.retainAll(activePaths)
+                    index.tracks.forEach { track ->
+                        if (track.file.extension.equals("mp3", ignoreCase = true)) {
+                            metadataCache[track.file.absolutePath] = Mp3Metadata(track.title, track.artist)
+                        }
+                    }
+                    cachePreferences.edit().putString("metadata_index", index.cacheJson).apply()
+                    renderLibrary()
                 }
+                return@Thread
             }
-            runOnUiThread { if (!isFinishing && !isDestroyed) renderLibrary() }
+
+            val scanned = RustMusicCore.scanLibrary(folder, MAX_TRACK_COUNT, MAX_LIBRARY_BYTES)
+                ?: folder.listFiles()
+                    ?.filter {
+                        it.isFile && it.length() > 0L &&
+                            !it.name.startsWith("mono-import-") &&
+                            it.parentFile?.canonicalFile == folder.canonicalFile
+                    }
+                    ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+            val loadedMetadata = HashMap<String, Mp3Metadata>()
+            scanned.filter { it.extension.equals("mp3", ignoreCase = true) }.forEach { file ->
+                loadedMetadata[file.absolutePath] = try { Mp3TagEditor.read(file) } catch (_: Exception) { Mp3Metadata() }
+            }
+            runOnUiThread {
+                if (isFinishing || refreshToken != libraryRefreshToken) return@runOnUiThread
+                tracks = scanned
+                val activePaths = tracks.mapTo(HashSet()) { it.absolutePath }
+                metadataCache.keys.retainAll(activePaths)
+                metadataCache.putAll(loadedMetadata)
+                renderLibrary()
+            }
         }.start()
+        renderLibrary()
     }
 
     private fun renderLibrary() {
@@ -522,18 +539,35 @@ class MainActivity : Activity() {
         val query = searchQuery.trim()
         val playlist = selectedPlaylist
         val members = playlist?.let { playlistMembers(it) }
-        val visibleTracks = tracks.withIndex().filter { indexed ->
-            val file = indexed.value
-            val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
-            (members == null || file.name in members) && (query.isBlank() ||
-                displayName(file).contains(query, ignoreCase = true) ||
-                artist.contains(query, ignoreCase = true) ||
-                file.name.contains(query, ignoreCase = true))
-        }.let { entries ->
-            when (sortMode) {
-                1 -> entries.sortedBy { displayName(it.value).lowercase() }
-                2 -> entries.sortedWith(compareBy({ metadataCache[it.value.absolutePath]?.artist.orEmpty().lowercase() }, { displayName(it.value).lowercase() }))
-                else -> entries
+        val filterRows = org.json.JSONArray()
+        tracks.forEachIndexed { index, file ->
+            filterRows.put(org.json.JSONObject()
+                .put("index", index)
+                .put("title", displayName(file))
+                .put("artist", metadataCache[file.absolutePath]?.artist.orEmpty())
+                .put("fileName", file.name)
+                .put("playlistMember", members == null || file.name in members))
+        }
+        val rustIndices = RustMusicCore.filterLibrary(filterRows.toString(), query, sortMode)
+        val visibleTracks = if (rustIndices != null) {
+            rustIndices.mapNotNull { index ->
+                tracks.getOrNull(index)?.let { IndexedValue(index, it) }
+            }
+        } else {
+            // Preserve local behavior if Rust declines the filter request.
+            tracks.withIndex().filter { indexed ->
+                val file = indexed.value
+                val artist = metadataCache[file.absolutePath]?.artist.orEmpty()
+                (members == null || file.name in members) && (query.isBlank() ||
+                    displayName(file).contains(query, ignoreCase = true) ||
+                    artist.contains(query, ignoreCase = true) ||
+                    file.name.contains(query, ignoreCase = true))
+            }.let { entries ->
+                when (sortMode) {
+                    1 -> entries.sortedBy { displayName(it.value).lowercase() }
+                    2 -> entries.sortedWith(compareBy({ metadataCache[it.value.absolutePath]?.artist.orEmpty().lowercase() }, { displayName(it.value).lowercase() }))
+                    else -> entries
+                }
             }
         }
         countLabel.text = if (query.isBlank() && selectedPlaylist == null) {
@@ -820,6 +854,39 @@ class MainActivity : Activity() {
                 form.addView(editTitleField)
                 form.addView(editArtistField)
                 form.addView(editLyricsField)
+                lateinit var transcribeButton: TextView
+                transcribeButton = control("РАСПОЗНАТЬ ТЕКСТ ОФЛАЙН", 46) {
+                    transcribeButton.isEnabled = false
+                    status.text = "Подготовка Whisper и распознавание…"
+                    Thread {
+                        try {
+                            val recognized = WhisperTranscriber.transcribe(this@MainActivity, file)
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    editLyricsField?.setText(recognized)
+                                    status.text = "Текст распознан офлайн — проверьте результат перед сохранением"
+                                    transcribeButton.isEnabled = true
+                                }
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    status.text = error.message?.take(140) ?: "Не удалось распознать текст"
+                                    transcribeButton.isEnabled = true
+                                }
+                            }
+                        }
+                    }.start()
+                }.apply {
+                    textSize = 11f
+                    background = rounded(ACTIVE, 14)
+                }
+                form.addView(transcribeButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
+                    topMargin = dp(8)
+                })
+                form.addView(label("РАБОТАЕТ БЕЗ ИНТЕРНЕТА · РУССКИЙ И АНГЛИЙСКИЙ", 9f, MUTED, false).apply {
+                    setPadding(0, dp(6), 0, dp(4))
+                })
                 editCoverLabel = label("ОБЛОЖКА НЕ ИЗМЕНЕНА", 10f, MUTED, true).apply { setPadding(0, dp(12), 0, dp(8)) }
                 form.addView(editCoverLabel)
                 form.addView(control("ВЫБРАТЬ ОБЛОЖКУ", 46) {

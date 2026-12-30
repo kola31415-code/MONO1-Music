@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+tasks.register<Exec>("buildRustCore") {
+    workingDir = rootProject.projectDir.resolve("rust-core")
+    environment("WHISPER_DONT_GENERATE_BINDINGS", "1")
+    commandLine("cargo", "ndk", "-t", "arm64-v8a", "--link-libcxx-shared", "-o", rootProject.projectDir.resolve("node/src/main/jniLibs").absolutePath, "build", "--release", "--offline", "--features", "whisper")
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("buildRustCore")
+}
+
 android {
     namespace = "com.mono.node"
     compileSdk = 36
@@ -26,5 +36,4 @@ android {
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
-    implementation("com.github.Adonai:jaudiotagger:2.3.15")
 }

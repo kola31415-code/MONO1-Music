@@ -1,15 +1,15 @@
 # MONO Music
 
-Minimalist Android music player for local audio files.
+Минималистичный музыкальный плеер для Android, предназначенный для воспроизведения локальных аудиофайлов.
 
-## Build
+## Сборка
 
-Open the project with Android Studio, or install Gradle and run:
+Откройте проект в Android Studio или установите Gradle и выполните команду:
 
 ```bash
 gradle assembleDebug
 ```
 
-This repository does not include the Gradle Wrapper, so use the installed `gradle` command rather than `./gradlew`.
+В этом репозитории нет Gradle Wrapper, поэтому используйте установленную в системе команду `gradle`, а не `./gradlew`.
 
-The GitHub Actions workflow builds the debug APK and publishes it as an artifact.
+GitHub Actions собирает отладочный APK и публикует его как артефакт.

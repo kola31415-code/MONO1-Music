@@ -2,9 +2,9 @@ name: Build MONO Music and MONO NODE APKs
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "rust-core-migration" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "rust-core-migration" ]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,30 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+      - name: Set up Rust and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Fetch Rust dependencies
+        run: cargo fetch --manifest-path rust-core/Cargo.toml
+      - name: Install CMake for the offline Whisper engine
+        run: sudo apt-get update && sudo apt-get install -y cmake
+      - name: Run Rust tests
+        run: cargo test --offline --manifest-path rust-core/Cargo.toml --features whisper
+        env:
+          WHISPER_DONT_GENERATE_BINDINGS: "1"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -29,6 +53,11 @@ jobs:
         run: |
           mkdir -p node/src/main/res/drawable-nodpi
           base64 --decode node/icon-base64.txt > node/src/main/res/drawable-nodpi/generated_icon.webp
+      - name: Package offline Whisper Tiny model
+        run: |
+          mkdir -p node/src/main/assets
+          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/c521a4b02f422512d734391fdf08bb08c0862f68/ggml-tiny-q5_1.bin
+          echo "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7  node/src/main/assets/ggml-tiny-q5_1.bin" | sha256sum --check -
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload MONO Music APK
@@ -40,6 +69,6 @@ jobs:
       - name: Upload MONO NODE APK
         uses: actions/upload-artifact@v4
         with:
-          name: MONO-NODE-1.6-debug
+          name: MONO-NODE-1.7-debug
           path: node/build/outputs/apk/debug/node-debug.apk
           if-no-files-found: error
