@@ -33,7 +33,23 @@ use id3::frame::{Lyrics, Picture, PictureType};
 use id3::{Tag, TagLike, Version};
 use std::path::Path;
 
+const MAX_MP3_BYTES: u64 = 300 * 1024 * 1024;
+
+fn validate_mp3_file(path: &str) -> Result<(), String> {
+    let file = Path::new(path);
+    let is_mp3 = file.extension().and_then(|extension| extension.to_str())
+        .map(|extension| extension.eq_ignore_ascii_case("mp3"))
+        .unwrap_or(false);
+    if !is_mp3 { return Err("not an MP3 file".into()); }
+    let metadata = std::fs::metadata(file).map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_MP3_BYTES {
+        return Err("MP3 file size is outside the allowed range".into());
+    }
+    Ok(())
+}
+
 fn read_metadata(path: &str) -> Result<String, String> {
+    validate_mp3_file(path)?;
     let tag = match id3::no_tag_ok(Tag::read_from_path(path)) {
         Ok(Some(tag)) => tag,
         Ok(None) => Tag::new(),
@@ -49,10 +65,7 @@ fn read_metadata(path: &str) -> Result<String, String> {
 
 fn write_metadata(path: &str, title: &str, artist: &str, lyrics: &str, cover_path: &str) -> Result<(), String> {
     if !valid_metadata(title, artist, lyrics) { return Err("invalid metadata".into()); }
-    let file = Path::new(path);
-    if !file.is_file() || !path.to_ascii_lowercase().ends_with(".mp3") {
-        return Err("not an MP3 file".into());
-    }
+    validate_mp3_file(path)?;
     let mut tag = match id3::no_tag_ok(Tag::read_from_path(path)) {
         Ok(Some(tag)) => tag,
         Ok(None) => Tag::new(),
@@ -120,6 +133,7 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeReadArtwork(
     mut env: JNIEnv, _object: JClass, path: JString,
 ) -> jni::sys::jbyteArray {
     let path = match jstring_to_string(&mut env, &path) { Ok(v) => v, Err(_) => return std::ptr::null_mut() };
+    if validate_mp3_file(&path).is_err() { return std::ptr::null_mut(); }
     let tag = match id3::no_tag_ok(Tag::read_from_path(&path)) {
         Ok(Some(tag)) => tag,
         Ok(None) => return std::ptr::null_mut(),
@@ -376,5 +390,41 @@ mod metadata_boundary_tests {
         assert!(!valid_metadata("", "a\0b", ""));
         assert!(!valid_metadata("", "", "a\0b"));
         assert!(!valid_metadata("", &"界".repeat(201), ""));
+    }
+}
+
+
+#[cfg(test)]
+mod mp3_file_boundary_tests {
+    use super::{validate_mp3_file, write_metadata, MAX_MP3_BYTES};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_path(extension: &str) -> std::path::PathBuf {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("mono-boundary-{unique}.{extension}"))
+    }
+
+    #[test]
+    fn rejects_non_mp3_and_empty_files_before_id3_parsing() {
+        let other = test_path("txt");
+        let empty = test_path("mp3");
+        fs::write(&other, b"not audio").unwrap();
+        fs::write(&empty, []).unwrap();
+        assert!(validate_mp3_file(other.to_str().unwrap()).is_err());
+        assert!(validate_mp3_file(empty.to_str().unwrap()).is_err());
+        assert!(write_metadata(other.to_str().unwrap(), "Title", "Artist", "", "").is_err());
+        fs::remove_file(other).unwrap();
+        fs::remove_file(empty).unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_mp3_before_reading_id3_frames() {
+        let oversized = test_path("mp3");
+        let file = fs::File::create(&oversized).unwrap();
+        file.set_len(MAX_MP3_BYTES + 1).unwrap();
+        assert!(validate_mp3_file(oversized.to_str().unwrap()).is_err());
+        assert!(write_metadata(oversized.to_str().unwrap(), "Title", "Artist", "", "").is_err());
+        fs::remove_file(oversized).unwrap();
     }
 }
