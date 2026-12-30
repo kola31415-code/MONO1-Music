@@ -743,7 +743,7 @@ mod atomic_metadata_write_tests {
     #[test]
     fn malformed_id3_header_is_not_treated_as_an_untagged_file() {
         let (directory, track) = test_track();
-        fs::write(&track, b"ID3\\x04\\x00\\x00\\x00\\x00\\x10\\x00").unwrap();
+        fs::write(&track, b"ID3\x04\x00\x00\x00\x00\x10\x00").unwrap();
         let original = fs::read(&track).unwrap();
         assert!(write_metadata_atomic(track.to_str().unwrap(), "Title", "Artist", "", "").is_err());
         assert_eq!(fs::read(&track).unwrap(), original);
