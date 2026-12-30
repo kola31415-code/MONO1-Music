@@ -699,7 +699,7 @@ mod atomic_metadata_write_tests {
             track.to_str().unwrap(), "Title", "Artist", "", cover.to_str().unwrap()
         ).is_err());
         assert_eq!(fs::read(&track).unwrap(), original);
-        assert!(!directory.join(".mono-edit-").exists());
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
         fs::remove_dir_all(directory).unwrap();
     }
 }
