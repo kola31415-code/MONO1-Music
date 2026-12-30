@@ -328,3 +328,35 @@ mod cover_limit_tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod cache_boundary_tests {
+    use super::library_index;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn rejects_oversized_cache() {
+        assert!(library_index(".", 1, 1, &" ".repeat(1_000_001)).is_err());
+    }
+
+    #[test]
+    fn stale_timestamp_does_not_reuse_metadata() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-timestamp-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("track.mp3");
+        fs::write(&path, [1_u8, 2, 3]).unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap()
+            .duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let cache = serde_json::json!([{
+            "path": path.to_string_lossy(), "size": 3,
+            "modified_ms": modified + 1, "title": "Stale", "artist": "Stale"
+        }]).to_string();
+        let result = library_index(dir.to_str().unwrap(), 10, 100, &cache).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed[0]["title"], "");
+        assert_eq!(parsed[0]["artist"], "");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
