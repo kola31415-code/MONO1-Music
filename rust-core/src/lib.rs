@@ -707,3 +707,136 @@ mod atomic_metadata_write_tests {
         fs::remove_dir_all(directory).unwrap();
     }
 }
+
+
+fn finalize_import(
+    temporary_path: &str,
+    target_path: &str,
+    max_tracks: usize,
+    max_track_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<(), String> {
+    if max_tracks == 0 || max_track_bytes == 0 || max_total_bytes == 0 {
+        return Err("invalid import limits".into());
+    }
+    let temporary = Path::new(temporary_path);
+    let target = Path::new(target_path);
+    let temp_name = temporary.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    if !temp_name.starts_with("mono-import-") || !temp_name.ends_with(".part") {
+        return Err("invalid import temporary file".into());
+    }
+    let parent = temporary.parent().ok_or_else(|| "import directory missing".to_string())?;
+    let target_parent = target.parent().ok_or_else(|| "target directory missing".to_string())?;
+    let canonical_parent = std::fs::canonicalize(parent).map_err(|error| error.to_string())?;
+    let canonical_target_parent = std::fs::canonicalize(target_parent).map_err(|error| error.to_string())?;
+    if canonical_parent != canonical_target_parent {
+        return Err("import target must be in the same directory".into());
+    }
+
+    let temporary_metadata = std::fs::metadata(temporary).map_err(|error| error.to_string())?;
+    if !temporary_metadata.is_file() || temporary_metadata.len() == 0
+        || temporary_metadata.len() > max_track_bytes
+    {
+        return Err("imported track size is outside the allowed range".into());
+    }
+    if target.exists() { return Err("import target already exists".into()); }
+
+    let mut existing_count = 0usize;
+    let mut existing_bytes = 0u64;
+    for entry in std::fs::read_dir(parent).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.path() == temporary { continue; }
+        let metadata = entry.metadata().map_err(|error| error.to_string())?;
+        if !metadata.is_file() || metadata.len() == 0 { continue; }
+        existing_count = existing_count.saturating_add(1);
+        existing_bytes = existing_bytes.saturating_add(metadata.len());
+    }
+    if existing_count >= max_tracks {
+        return Err("library track limit reached".into());
+    }
+    if existing_bytes.saturating_add(temporary_metadata.len()) > max_total_bytes {
+        return Err("library storage limit reached".into());
+    }
+
+    std::fs::File::open(temporary)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| error.to_string())?;
+    std::fs::rename(temporary, target).map_err(|error| error.to_string())?;
+    if let Ok(directory) = std::fs::File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeFinalizeImport(
+    mut env: JNIEnv,
+    _object: JClass,
+    temporary_path: JString,
+    target_path: JString,
+    max_tracks: jni::sys::jint,
+    max_track_bytes: jni::sys::jlong,
+    max_total_bytes: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    let temporary = match jstring_to_string(&mut env, &temporary_path) { Ok(value) => value, Err(_) => return 0 };
+    let target = match jstring_to_string(&mut env, &target_path) { Ok(value) => value, Err(_) => return 0 };
+    if max_tracks <= 0 || max_track_bytes <= 0 || max_total_bytes <= 0 { return 0; }
+    if finalize_import(
+        &temporary, &target, max_tracks as usize, max_track_bytes as u64, max_total_bytes as u64
+    ).is_ok() { 1 } else { 0 }
+}
+
+#[cfg(test)]
+mod import_finalization_tests {
+    use super::finalize_import;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_directory() -> std::path::PathBuf {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("mono-import-finalize-{unique}"));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn moves_complete_import_atomically_when_quotas_allow_it() {
+        let directory = test_directory();
+        let temporary = directory.join("mono-import-new.part");
+        let target = directory.join("new-track.mp3");
+        fs::write(&temporary, b"audio").unwrap();
+        finalize_import(temporary.to_str().unwrap(), target.to_str().unwrap(), 10, 100, 100)
+            .expect("valid import should be finalized");
+        assert!(!temporary.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"audio");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn refuses_count_and_total_quota_without_moving_temporary_file() {
+        let directory = test_directory();
+        let existing = directory.join("existing.mp3");
+        let temporary = directory.join("mono-import-new.part");
+        let target = directory.join("new-track.mp3");
+        fs::write(&existing, b"old").unwrap();
+        fs::write(&temporary, b"new").unwrap();
+
+        assert!(finalize_import(temporary.to_str().unwrap(), target.to_str().unwrap(), 1, 100, 100).is_err());
+        assert!(finalize_import(temporary.to_str().unwrap(), target.to_str().unwrap(), 10, 100, 5).is_err());
+        assert!(temporary.exists());
+        assert!(!target.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn refuses_wrong_temp_name_or_cross_directory_target() {
+        let directory = test_directory();
+        let other = test_directory();
+        let temporary = directory.join("wrong-name.part");
+        let target = other.join("new-track.mp3");
+        fs::write(&temporary, b"audio").unwrap();
+        assert!(finalize_import(temporary.to_str().unwrap(), target.to_str().unwrap(), 10, 100, 100).is_err());
+        fs::remove_dir_all(directory).unwrap();
+        fs::remove_dir_all(other).unwrap();
+    }
+}
