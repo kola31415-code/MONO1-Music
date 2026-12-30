@@ -56,8 +56,8 @@ jobs:
       - name: Package offline Whisper Tiny model
         run: |
           mkdir -p node/src/main/assets
-          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
-          test "$(stat -c%s node/src/main/assets/ggml-tiny.bin)" -gt 10000000
+          curl --location --fail --retry 3 --output node/src/main/assets/ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
+          test "$(stat -c%s node/src/main/assets/ggml-tiny-q5_1.bin)" -gt 10000000
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload MONO Music APK
