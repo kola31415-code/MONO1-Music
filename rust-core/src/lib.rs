@@ -156,7 +156,10 @@ fn scan_library(directory: &str, max_tracks: usize, max_total_bytes: u64) -> Res
         let item = item.map_err(|error| error.to_string())?;
         let name = item.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(".mono-edit-") || name.starts_with(".mono-backup-") {
+        if name.starts_with(".mono-edit-")
+            || name.starts_with(".mono-backup-")
+            || (name.starts_with("mono-import-") && name.ends_with(".part"))
+        {
             continue;
         }
         let kind = item.file_type().map_err(|error| error.to_string())?;
@@ -329,6 +332,7 @@ mod library_transaction_file_tests {
         fs::write(dir.join("track.mp3"), [1_u8, 2, 3]).unwrap();
         fs::write(dir.join(".mono-edit-interrupted.mp3"), [4_u8, 5, 6]).unwrap();
         fs::write(dir.join(".mono-backup-interrupted.mp3"), [7_u8, 8, 9]).unwrap();
+        fs::write(dir.join("mono-import-interrupted.part"), [10_u8, 11]).unwrap();
 
         let json = scan_library(dir.to_str().unwrap(), 10, 100).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
