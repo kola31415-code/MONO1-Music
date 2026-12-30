@@ -17,7 +17,18 @@ internal object RustMusicCore {
     external fun nativeScanLibrary(directory: String, maxTracks: Int, maxTotalBytes: Long): String?
     external fun nativeScanLibraryIndex(directory: String, maxTracks: Int, maxTotalBytes: Long, cachedJson: String): String?
     external fun nativeFilterLibrary(rowsJson: String, query: String, sortMode: Int): String?
+    external fun nativeFinalizeImport(temporaryPath: String, targetPath: String, maxTracks: Int, maxTrackBytes: Long, maxTotalBytes: Long): Boolean
 
+
+    fun finalizeImport(
+        temporary: File,
+        target: File,
+        maxTracks: Int,
+        maxTrackBytes: Long,
+        maxTotalBytes: Long
+    ): Boolean = nativeFinalizeImport(
+        temporary.absolutePath, target.absolutePath, maxTracks, maxTrackBytes, maxTotalBytes
+    )
 
     fun filterLibrary(rowsJson: String, query: String, sortMode: Int): List<Int>? {
         val encoded = nativeFilterLibrary(rowsJson, query, sortMode) ?: return null
