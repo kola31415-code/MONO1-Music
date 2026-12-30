@@ -148,6 +148,8 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeReadArtwork(
 }
 
 
+const MAX_LIBRARY_TRACK_BYTES: u64 = 300 * 1024 * 1024;
+
 fn scan_library(directory: &str, max_tracks: usize, max_total_bytes: u64) -> Result<String, String> {
     let mut entries: Vec<(String, u64, u128)> = Vec::new();
     for item in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
@@ -161,7 +163,7 @@ fn scan_library(directory: &str, max_tracks: usize, max_total_bytes: u64) -> Res
         if !kind.is_file() { continue; }
         let metadata = item.metadata().map_err(|error| error.to_string())?;
         let size = metadata.len();
-        if size == 0 || size > max_total_bytes { continue; }
+        if size == 0 || size > max_total_bytes || size > MAX_LIBRARY_TRACK_BYTES { continue; }
         let modified = metadata.modified().ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_millis()).unwrap_or(0);
@@ -287,6 +289,29 @@ pub extern "system" fn Java_com_mono_music_RustMusicCore_nativeScanLibraryIndex(
     match library_index(&directory, max_tracks as usize, max_total_bytes as u64, &cached)
         .and_then(|json| env.new_string(json).map(|value| value.into_raw()).map_err(|error| error.to_string())) {
         Ok(value) => value, Err(_) => std::ptr::null_mut()
+    }
+}
+
+#[cfg(test)]
+mod library_track_size_tests {
+    use super::{scan_library, MAX_LIBRARY_TRACK_BYTES};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn library_scan_enforces_per_track_limit_independently_of_total_limit() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-track-size-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("allowed.mp3"), [1_u8, 2, 3]).unwrap();
+        let oversized = fs::File::create(dir.join("oversized.mp3")).unwrap();
+        oversized.set_len(MAX_LIBRARY_TRACK_BYTES + 1).unwrap();
+
+        let json = scan_library(dir.to_str().unwrap(), 10, 1024 * 1024 * 1024).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        assert!(parsed[0]["path"].as_str().unwrap().ends_with("allowed.mp3"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 
