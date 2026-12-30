@@ -258,10 +258,10 @@ fn library_index(directory: &str, max_tracks: usize, max_total_bytes: u64, cache
                 cached.get("size").and_then(|v| v.as_u64()) == Some(size)
                     && cached.get("modified_ms").and_then(|v| v.as_u64()) == Some(modified)
             });
-            // A previous parse failure must never become a permanent blank cache hit.
-            // Legacy cache rows without metadata_valid remain readable for compatibility.
+            // Only explicitly successful parses are reusable. Legacy rows without
+            // this flag are re-read once, so pre-fix blank failures cannot persist forever.
             let reusable_cache = cached_item.filter(|cached| {
-                cached.get("metadata_valid").and_then(|v| v.as_bool()) != Some(false)
+                cached.get("metadata_valid").and_then(|v| v.as_bool()) == Some(true)
             });
             let (title, artist, metadata_valid) = if let Some(cached) = reusable_cache {
                 (
@@ -371,7 +371,8 @@ mod library_cache_tests {
             .duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
         let cached = json!([{
             "path": path.to_string_lossy(), "size": size,
-            "modified_ms": modified, "title": "Cached title", "artist": "Cached artist"
+            "modified_ms": modified, "title": "Cached title", "artist": "Cached artist",
+            "metadata_valid": true
         }]).to_string();
         let result = library_index(dir.to_str().unwrap(), 10, 100, &cached).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
@@ -439,6 +440,32 @@ mod cache_boundary_tests {
         let second = library_index(dir.to_str().unwrap(), 10, 100, &first).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&second).unwrap();
         assert_eq!(parsed[0]["metadata_valid"], false);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_blank_cache_is_reparsed_instead_of_trusted() {
+        use id3::{Tag, Version};
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("mono-legacy-blank-cache-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.mp3");
+        let mut tag = Tag::new();
+        tag.set_title("Recovered title");
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        let size = metadata.len();
+        let modified = metadata.modified().unwrap()
+            .duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let legacy_cache = serde_json::json!([{
+            "path": path.to_string_lossy(), "size": size,
+            "modified_ms": modified, "title": "", "artist": ""
+        }]).to_string();
+
+        let result = library_index(dir.to_str().unwrap(), 10, 100_000, &legacy_cache).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed[0]["title"], "Recovered title");
+        assert_eq!(parsed[0]["metadata_valid"], true);
         fs::remove_dir_all(dir).unwrap();
     }
 
