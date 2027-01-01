@@ -24,7 +24,8 @@ android {
 
     buildTypes {
         getByName("debug") {
-            // Keep the debug signing/install path while shrinking unused code/resources.
+            // Keep the standard install/signing path, but disable debugging so R8 can optimize.
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
