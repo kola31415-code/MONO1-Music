@@ -285,8 +285,7 @@ class MainActivity : Activity() {
             val mime = contentResolver.getType(uri)
             if (mime != null && !mime.startsWith("audio/")) return false
             val name = queryDisplayName(uri) ?: return false
-            val safeName = name.replace(Regex("[^A-Za-z0-9А-Яа-яЁё._ -]"), "_")
-                .trim().take(100).ifBlank { "audio_file" }
+            val safeName = RustMusic.safeFilename(name)
             val folder = File(filesDir, "music")
             if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("storage")
             val existingFiles = folder.listFiles()?.filter { it.isFile } ?: emptyList()
