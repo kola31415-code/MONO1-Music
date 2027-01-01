@@ -2,7 +2,7 @@ name: Build MONO Music and MONO NODE APKs
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [main, rust-port]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
