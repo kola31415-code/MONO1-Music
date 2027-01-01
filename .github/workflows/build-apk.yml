@@ -29,6 +29,8 @@ jobs:
         run: |
           mkdir -p node/src/main/res/drawable-nodpi
           base64 --decode node/icon-base64.txt > node/src/main/res/drawable-nodpi/generated_icon.webp
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
