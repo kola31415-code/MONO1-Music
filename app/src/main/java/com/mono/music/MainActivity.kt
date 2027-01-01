@@ -407,7 +407,7 @@ class MainActivity : Activity() {
 
     private fun displayName(file: File): String {
         val tagged = metadataCache[file.absolutePath]?.title.orEmpty()
-        return tagged.ifBlank { file.name.substringAfter('_', file.name).substringBeforeLast('.', file.name) }
+        return tagged.ifBlank { RustMusic.displayName(file.name) }
     }
 
     private fun showEditDialog(file: File) {
