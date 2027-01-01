@@ -21,6 +21,18 @@ android {
             abiFilters += "arm64-v8a"
         }
     }
+
+    buildTypes {
+        getByName("debug") {
+            // Keep the debug signing/install path while shrinking unused code/resources.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
 }
 
 dependencies {
